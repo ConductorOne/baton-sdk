@@ -296,14 +296,15 @@ func (c *c1ApiTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, e
 	return task, wait, nil
 }
 
-func getTasksEnabledFromEnv() bool {
+func getTasksEnabledFromEnv(ctx context.Context) bool {
 	raw, ok := os.LookupEnv(getTasksEnv)
 	if !ok {
-		return false
+		return true
 	}
 	enabled, err := strconv.ParseBool(raw)
 	if err != nil {
-		return false
+		ctxzap.Extract(ctx).Warn("c1_api_task_manager.getTasksEnabledFromEnv(): error parsing getTasksEnabled from env, defaulting to true", zap.Error(err))
+		return true
 	}
 	return enabled
 }
@@ -528,7 +529,7 @@ func NewC1TaskManager(
 	return &c1ApiTaskManager{
 		serviceClient:                       serviceClient,
 		taskQueue:                           newTaskQueue(taskConcurrency),
-		getTasksEnabled:                     getTasksEnabledFromEnv(),
+		getTasksEnabled:                     getTasksEnabledFromEnv(ctx),
 		tempDir:                             tempDir,
 		skipFullSync:                        skipFullSync,
 		externalResourceC1Z:                 externalC1Z,
