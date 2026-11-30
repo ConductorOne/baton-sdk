@@ -131,8 +131,6 @@ func (pebbleDriver) OpenStore(ctx context.Context, outputFilePath string, opts S
 		payloadEncoding: encoding,
 		payloadReuse:    reuse,
 		foldDeadBytes:   foldDeadBytes,
-		syncLimit:       opts.SyncLimit,
-		skipCleanup:     opts.SkipCleanup,
 		// A writable open that ran the in-place id-index migration must
 		// save the migrated layout back into the c1z even if the caller
 		// never writes, or every subsequent open re-pays the O(rows)
@@ -217,13 +215,6 @@ type pebbleStore struct {
 	// save. Guarded by closeMu (writes happen on the compactor's
 	// single merge goroutine; the lock just pairs it with save/Close).
 	foldDeadBytes int64
-
-	// syncLimit and skipCleanup mirror StoreOptions and feed into
-	// Cleanup. The Adapter intentionally has no awareness of these
-	// — retention policy is an envelope-writer concern, not an
-	// engine-keyspace concern.
-	syncLimit   int
-	skipCleanup bool
 
 	closeMu sync.Mutex
 	closed  bool
@@ -500,10 +491,7 @@ func (s *pebbleStore) EndSyncWithStats(ctx context.Context, stats c1zstore.SyncS
 // Cleanup is a no-op for the Pebble v3 engine. A c1z holds exactly one
 // sync by contract — StartNewSync replaces any prior sync in place (see
 // Engine.ResetForNewSync) — so there is never stale sync data to prune.
-// The SDK retention policy (SelectSyncsToDelete, WithSyncLimit,
-// BATON_KEEP_SYNC_COUNT) applies only to the multi-sync SQLite engine;
-// those options are accepted on the Pebble store but inert. The method
-// stays to satisfy connectorstore.Writer.
+// The method stays to satisfy connectorstore.Writer.
 func (s *pebbleStore) Cleanup(ctx context.Context) error {
 	return nil
 }

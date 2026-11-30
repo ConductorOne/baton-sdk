@@ -121,8 +121,7 @@ func TestPebbleSecondSyncWipesPriorData(t *testing.T) {
 
 // TestPebbleCleanupIsNoOp confirms Cleanup is inert on the single-sync
 // engine: it returns nil, does not mark the store dirty (nothing to
-// prune), and leaves the one sync intact. Retention options
-// (WithSyncLimit, BATON_SKIP_CLEANUP) no longer drive any behavior.
+// prune), and leaves the one sync intact.
 func TestPebbleCleanupIsNoOp(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cleanup-noop.c1z3")
