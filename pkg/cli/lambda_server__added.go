@@ -314,7 +314,9 @@ func (r *lambdaConnectorReloader) ensureInitialGeneration(ctx context.Context, r
 		return nil
 	}
 
-	generation, err := r.build(r.registerCtx, requestedVersion)
+	// The invoke ctx bounds the config fetch by the invoke's deadline; the
+	// builder constructs the connector on the process context in this mode.
+	generation, err := r.build(ctx, requestedVersion)
 	if err != nil {
 		ctxzap.Extract(ctx).Error("lambda-run: failed to build connector", zap.Error(err), zap.Stringer("code", status.Code(err)))
 		return err

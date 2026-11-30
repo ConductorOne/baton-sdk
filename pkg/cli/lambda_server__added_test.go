@@ -1286,6 +1286,8 @@ func TestLambdaConnectorReloaderRetriesFailedInitialBuild(t *testing.T) {
 		registerOps: &connector.RegisterOps{},
 		build: func(ctx context.Context, version string) (*lambdaConnectorGeneration, error) {
 			builds++
+			_, hasDeadline := ctx.Deadline()
+			require.True(t, hasDeadline, "the build must run under the invoke's deadline")
 			if buildErr != nil {
 				return nil, buildErr
 			}
@@ -1293,7 +1295,10 @@ func TestLambdaConnectorReloaderRetriesFailedInitialBuild(t *testing.T) {
 		},
 	}
 
-	resp, err := r.Handler(context.Background(), identityTestRequest(t, "", "", "", ""))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	resp, err := r.Handler(ctx, identityTestRequest(t, "", "", "", ""))
 	require.NoError(t, err, "a failed build must be a status, not an invocation error")
 	st, err := resp.Status()
 	require.NoError(t, err)
@@ -1303,7 +1308,7 @@ func TestLambdaConnectorReloaderRetriesFailedInitialBuild(t *testing.T) {
 	require.False(t, called)
 
 	buildErr = nil
-	resp, err = r.Handler(context.Background(), identityTestRequest(t, "", "", "", ""))
+	resp, err = r.Handler(ctx, identityTestRequest(t, "", "", "", ""))
 	require.NoError(t, err)
 	st, err = resp.Status()
 	require.NoError(t, err)
@@ -1311,7 +1316,7 @@ func TestLambdaConnectorReloaderRetriesFailedInitialBuild(t *testing.T) {
 	require.True(t, called, "the retried build must be registered and serve the call")
 	require.Equal(t, 2, builds)
 
-	_, err = r.Handler(context.Background(), identityTestRequest(t, "", "", "", ""))
+	_, err = r.Handler(ctx, identityTestRequest(t, "", "", "", ""))
 	require.NoError(t, err)
 	require.Equal(t, 2, builds, "a registered generation must not be rebuilt")
 }
