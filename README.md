@@ -136,6 +136,6 @@ The [Baton documentation site contains more documentation and example use cases]
 
 ## Contributing, support and issues
 
-We started Baton because we were tired of taking screenshots and manually building spreadsheets. We welcome contributions and ideas, no matter how small -- our goal is to make identity and permissions sprawl less painful for everyone. If you have questions, problems, or ideas: Please open a Github Issue!
+baton-sdk is open source under the Apache 2.0 license. We don't accept external pull requests. If you hit a bug or have an idea, open a [GitHub issue on baton-sdk](https://github.com/ConductorOne/baton-sdk/issues) or contact [C1 support](mailto:support@c1.ai), and tell us in your own words. If we agree, we'll build it. Report security issues privately to [security@conductorone.com](mailto:security@conductorone.com).
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for more details.
+See [CONTRIBUTING.md](./CONTRIBUTING.md).
