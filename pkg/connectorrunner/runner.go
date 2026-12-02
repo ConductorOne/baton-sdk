@@ -238,6 +238,9 @@ func (c *connectorRunner) run(ctx context.Context) error {
 				nextCheckAfter = c.backoff(ctx, errCount)
 				l.Error("runner: error getting next task", zap.Error(err), zap.Int("err_count", errCount), zap.Duration("next_check_after", nextCheckAfter))
 				sem.Release(1)
+				if !c1api.IsRetryableGRPCError(err) {
+					return err
+				}
 				continue
 			}
 

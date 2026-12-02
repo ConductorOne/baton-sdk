@@ -432,9 +432,28 @@ func TestIsRetryableHelloErrorClassification(t *testing.T) {
 		{"aborted", status.Error(codes.Aborted, "race"), true},
 		{"plain-error", errors.New("boom"), true},
 	}
+	grpcCases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, true},
+		{"ctx-canceled", context.Canceled, true},
+		{"ctx-deadline", context.DeadlineExceeded, true},
+		{"unauthenticated", status.Error(codes.Unauthenticated, "bad token"), false},
+		{"not-found", status.Error(codes.NotFound, "nope"), false},
+		{"unavailable", status.Error(codes.Unavailable, "busy"), true},
+		{"deadline-exceeded-status", status.Error(codes.DeadlineExceeded, "slow"), true},
+		{"plain-error", errors.New("boom"), true},
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, isRetryableHelloError(tc.err))
+		})
+	}
+	for _, tc := range grpcCases {
+		t.Run("grpc/"+tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, IsRetryableGRPCError(tc.err))
 		})
 	}
 }

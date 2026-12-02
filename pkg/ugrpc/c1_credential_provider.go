@@ -71,7 +71,7 @@ func (c *c1TokenSource) Token() (*oauth2.Token, error) {
 			NonceSource: &xjwt.RandomNonce{Size: 16},
 		})
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %v", err)
 	}
 
 	// Our token host may include a port, but the audience never expects a port
@@ -91,17 +91,17 @@ func (c *c1TokenSource) Token() (*oauth2.Token, error) {
 	}
 	b, err := json.Marshal(claims)
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %v", err)
 	}
 
 	rv, err := jsigner.Sign(b)
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %v", err)
 	}
 
 	s, err := rv.CompactSerialize()
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %v", err)
 	}
 
 	body := url.Values{
@@ -123,24 +123,24 @@ func (c *c1TokenSource) Token() (*oauth2.Token, error) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, tokenUrl.String(), strings.NewReader(body.Encode()))
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, tokenTransportError(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %s", resp.Status)
+		return nil, status.Errorf(tokenHTTPCode(resp.StatusCode), "failed to get token: %s", resp.Status)
 	}
 
 	c1t := &c1Token{}
 	err = json.NewDecoder(resp.Body).Decode(c1t)
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get token: %v", err)
 	}
 
 	if c1t.AccessToken == "" {
@@ -152,6 +152,29 @@ func (c *c1TokenSource) Token() (*oauth2.Token, error) {
 		TokenType:   c1t.TokenType,
 		Expiry:      time.Now().Add(time.Duration(c1t.Expiry) * time.Second),
 	}, nil
+}
+
+// tokenHTTPCode is the code a token-endpoint status can carry out of
+// PerRPCCredentials. GrpcCodeFromHTTPStatus maps 400 and 404 to codes gRFC
+// A54 forbids on that path, and credsStatus rewrites those to Unavailable,
+// which the runner retries. An endpoint that rejected this client will not
+// accept it on a later poll.
+func tokenHTTPCode(httpStatus int) codes.Code {
+	code := uhttp.GrpcCodeFromHTTPStatus(httpStatus)
+	if restrictedControlPlaneCode(code) {
+		return codes.Unauthenticated
+	}
+	return code
+}
+
+// tokenTransportError keeps a status the uhttp transport already attached.
+// grpc rewrites a non-status error from GetRequestMetadata to Unauthenticated,
+// and a dial or reset can succeed on a retry.
+func tokenTransportError(err error) error {
+	if status.Code(err) != codes.Unknown {
+		return err
+	}
+	return status.Errorf(codes.Unavailable, "failed to get token: %v", err)
 }
 
 func newC1TokenSource(ctx context.Context, clientID string, clientSecret string) (oauth2.TokenSource, string, string, error) {
