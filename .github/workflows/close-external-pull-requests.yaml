@@ -1,0 +1,49 @@
+name: close external pull requests
+
+# This project does not accept pull requests from outside ConductorOne (see
+# CONTRIBUTING.md). When one is opened or reopened, this workflow posts one
+# comment and closes it without review.
+#
+# The job's `if` skips a pull request when any of these holds:
+#   - author_association is OWNER, MEMBER or COLLABORATOR.
+#   - the head branch lives in this repository. Pushing there needs write
+#     access. An organization member whose membership is private can show as
+#     CONTRIBUTOR in the event payload, so this condition keeps their pull
+#     requests from being closed.
+#   - the author is one of the two named bot accounts. Bots report CONTRIBUTOR.
+#     baton-ci is the App that govulncheck.yaml and update-hardcoded-version.yaml
+#     act as; c1-squire-dev is the other bot with recent pull requests here.
+#
+# Runs on pull_request_target so a pull request from a fork gets a token that
+# can comment and close. The workflow definition comes from the base branch.
+# The job has no checkout step and no pull request title, body or branch name
+# reaches a shell. Do not add a checkout of the head ref: under this trigger
+# it would run fork code with a write token.
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+# Commenting on and closing a pull request needs only pull-requests: write.
+permissions:
+  pull-requests: write
+
+jobs:
+  close:
+    if: >-
+      github.event.pull_request.head.repo.full_name != github.repository
+      && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
+      && !(github.event.pull_request.user.type == 'Bot' && contains(fromJSON('["baton-ci[bot]", "c1-squire-dev[bot]"]'), github.event.pull_request.user.login))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comment and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT: |
+            Thanks for the interest in baton-sdk. This project does not accept pull requests from outside ConductorOne, so this one is closed without review.
+
+            See [CONTRIBUTING.md](https://github.com/ConductorOne/baton-sdk/blob/main/CONTRIBUTING.md) for the policy. To suggest an idea or report a bug, [open an issue](https://github.com/ConductorOne/baton-sdk/issues/new).
+        run: gh pr close "$PR_NUMBER" --comment "$COMMENT"
