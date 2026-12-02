@@ -114,6 +114,11 @@ type lambdaConnectorReloader struct {
 	identityMode bool
 	testHooks    *lambdaConnectorReloaderTestHooks
 
+	// registerCtx and registerOps register the first generation when the
+	// startup build failed and a later invoke builds it instead.
+	registerCtx context.Context
+	registerOps *connector.RegisterOps
+
 	// lastRebuildAt/lastRebuildRequestedVersion back the reload rate-cap. When
 	// the server persistently serves a config_version different from the
 	// requested header, the served-version labeling makes the no-op guard never
@@ -183,6 +188,13 @@ func (r *lambdaConnectorReloader) handle(ctx context.Context, req *c1_lambda_grp
 	requestedVersion := ""
 	if values := req.Headers().Get(lambdaConnectorConfigVersionHeader); len(values) > 0 {
 		requestedVersion = values[0]
+	}
+
+	// A failed build is returned as this invoke's status rather than exiting
+	// the process: an exit reaches the caller only as log text, losing the
+	// connector's gRPC code (e.g. Unauthenticated for bad credentials).
+	if err := r.ensureInitialGeneration(ctx, requestedVersion); err != nil {
+		return c1_lambda_grpc.ErrorResponse(err), nil
 	}
 
 	if requestedVersion != "" {
@@ -287,6 +299,35 @@ func (r *lambdaConnectorReloader) applyCurrentLogLevel(now time.Time) error {
 		return nil
 	}
 	return applyLambdaLogLevel(r.current.logging, now)
+}
+
+// ensureInitialGeneration builds and registers the first generation if the
+// startup build failed. Every invoke retries until one succeeds, so a transient
+// failure clears without recycling the sandbox.
+func (r *lambdaConnectorReloader) ensureInitialGeneration(ctx context.Context, requestedVersion string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Without registerCtx the reloader was not set up to build on demand, so the
+	// existing no-generation handling applies.
+	if r.current != nil || r.registerCtx == nil {
+		return nil
+	}
+
+	// The invoke ctx bounds the config fetch by the invoke's deadline; the
+	// builder constructs the connector on the process context in this mode.
+	generation, err := r.build(ctx, requestedVersion)
+	if err != nil {
+		ctxzap.Extract(ctx).Error("lambda-run: failed to build connector", zap.Error(err), zap.Stringer("code", status.Code(err)))
+		return err
+	}
+	if err := applyLambdaLogLevel(generation.logging, time.Now()); err != nil {
+		closeIdentityGeneration(ctx, generation)
+		return err
+	}
+	connector.Register(r.registerCtx, r.server, generation.connector, r.registerOps)
+	r.current = generation
+	return nil
 }
 
 func (r *lambdaConnectorReloader) reloadIfNeeded(ctx context.Context, requestedVersion string) error {
@@ -556,11 +597,13 @@ func OptionallyAddLambdaCommand[T field.Configurable](
 		}
 
 		buildConnectorGeneration := newLambdaGenerationBuilder(runCtx, v, connectorSchema, getconnector, sessionStoreEnabled, grpcClient, webKey, false, "")
+		// A build failure must not exit the process; the reloader retries it per
+		// invoke and returns its status to the caller.
 		initialGeneration, err := buildConnectorGeneration(runCtx, "")
 		if err != nil {
-			return err
-		}
-		if err := applyLambdaLogLevel(initialGeneration.logging, time.Now()); err != nil {
+			zap.L().Error("lambda-run: failed to build connector at startup; will retry per invoke", zap.Error(err), zap.Stringer("code", status.Code(err)))
+			initialGeneration = nil
+		} else if err := applyLambdaLogLevel(initialGeneration.logging, time.Now()); err != nil {
 			return err
 		}
 
@@ -594,12 +637,16 @@ func OptionallyAddLambdaCommand[T field.Configurable](
 		chain := lambdaUnaryInterceptorChain(authOpt)
 
 		s := c1_lambda_grpc.NewServer(chain)
-		connector.Register(runCtx, s, initialGeneration.connector, opts)
+		if initialGeneration != nil {
+			connector.Register(runCtx, s, initialGeneration.connector, opts)
+		}
 
 		reloader := &lambdaConnectorReloader{
-			server:  s,
-			current: initialGeneration,
-			build:   buildConnectorGeneration,
+			server:      s,
+			current:     initialGeneration,
+			build:       buildConnectorGeneration,
+			registerCtx: runCtx,
+			registerOps: opts,
 		}
 
 		aws_lambda.StartWithOptions(reloader.Handler, aws_lambda.WithContext(runCtx))

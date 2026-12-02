@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/conductorone/baton-sdk/internal/connector"
 	v1 "github.com/conductorone/baton-sdk/pb/c1/connectorapi/baton/v1"
 	c1_lambda_grpc "github.com/conductorone/baton-sdk/pkg/lambda/grpc"
 	"github.com/conductorone/baton-sdk/pkg/logging"
@@ -1267,4 +1268,55 @@ func TestLambdaUnaryInterceptorChainRecoversPanics(t *testing.T) {
 		require.Equal(t, "response", resp)
 		require.True(t, called, "wrapped interceptor did not run")
 	})
+}
+
+// A connector that fails to build at startup must not exit the process: the
+// caller would see only log text and lose the connector's gRPC code. The build
+// error is returned as the invoke's status, and the next invoke retries it.
+func TestLambdaConnectorReloaderRetriesFailedInitialBuild(t *testing.T) {
+	// A successful build applies its log level through the process-wide handle,
+	// so this test cannot run in parallel.
+	builds := 0
+	buildErr := status.Error(codes.Unauthenticated, "github-connector: failed to find installation")
+	called := false
+	active := &identityTestConnector{call: func(context.Context) error { called = true; return nil }}
+	r := &lambdaConnectorReloader{
+		server:      c1_lambda_grpc.NewServer(lambdaUnaryInterceptorChain()),
+		registerCtx: context.Background(),
+		registerOps: &connector.RegisterOps{},
+		build: func(ctx context.Context, version string) (*lambdaConnectorGeneration, error) {
+			builds++
+			_, hasDeadline := ctx.Deadline()
+			require.True(t, hasDeadline, "the build must run under the invoke's deadline")
+			if buildErr != nil {
+				return nil, buildErr
+			}
+			return &lambdaConnectorGeneration{connector: active, version: "v1", logging: lambdaLogLevelConfig{level: "info"}}, nil
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	resp, err := r.Handler(ctx, identityTestRequest(t, "", "", "", ""))
+	require.NoError(t, err, "a failed build must be a status, not an invocation error")
+	st, err := resp.Status()
+	require.NoError(t, err)
+	require.Equal(t, codes.Unauthenticated, st.Code())
+	require.Equal(t, "github-connector: failed to find installation", st.Message())
+	require.Nil(t, r.current)
+	require.False(t, called)
+
+	buildErr = nil
+	resp, err = r.Handler(ctx, identityTestRequest(t, "", "", "", ""))
+	require.NoError(t, err)
+	st, err = resp.Status()
+	require.NoError(t, err)
+	require.Equal(t, codes.OK, st.Code())
+	require.True(t, called, "the retried build must be registered and serve the call")
+	require.Equal(t, 2, builds)
+
+	_, err = r.Handler(ctx, identityTestRequest(t, "", "", "", ""))
+	require.NoError(t, err)
+	require.Equal(t, 2, builds, "a registered generation must not be rebuilt")
 }
