@@ -41,7 +41,6 @@ type Compactor struct {
 	tmpDir             string
 	destDir            string
 	runDuration        time.Duration
-	syncLimit          int
 	c1zOptions         []dotc1z.C1ZOption
 	skipGrantExpansion bool
 	failFastInvariants bool
@@ -145,13 +144,6 @@ func WithIncrementalExpansion() Option {
 func WithRunDuration(runDuration time.Duration) Option {
 	return func(c *Compactor) {
 		c.runDuration = runDuration
-	}
-}
-
-// WithSyncLimit sets the number of syncs to keep after compaction cleanup.
-func WithSyncLimit(limit int) Option {
-	return func(c *Compactor) {
-		c.syncLimit = limit
 	}
 }
 
@@ -274,9 +266,6 @@ func (c *Compactor) Compact(ctx context.Context) (_ *CompactableSync, retErr err
 
 	opts := make([]dotc1z.C1ZOption, len(c.c1zOptions))
 	copy(opts, c.c1zOptions)
-	if c.syncLimit > 0 {
-		opts = append(opts, dotc1z.WithSyncLimit(c.syncLimit))
-	}
 	if err := c.rejectUnsupportedInputs(); err != nil {
 		return nil, err
 	}

@@ -8,8 +8,6 @@ type c1zOptions struct {
 	tmpDir         string
 	decoderOptions []DecoderOption
 	readOnly       bool
-	syncLimit      int
-	skipCleanup    bool
 
 	// disableGrantDigestIndex turns off the Pebble engine's seal-time
 	// build of the by_entitlement_principal_hash index + grant digests.
@@ -52,21 +50,6 @@ func WithDecoderOptions(opts ...DecoderOption) C1ZOption {
 func WithReadOnly(readOnly bool) C1ZOption {
 	return func(o *c1zOptions) {
 		o.readOnly = readOnly
-	}
-}
-
-// WithSkipCleanup skips cleanup of old syncs when set to true.
-func WithSkipCleanup(skip bool) C1ZOption {
-	return func(o *c1zOptions) {
-		o.skipCleanup = skip
-	}
-}
-
-// WithSyncLimit sets the number of syncs to keep during cleanup.
-// If not set, defaults to 2 (or BATON_KEEP_SYNC_COUNT env var if set).
-func WithSyncLimit(limit int) C1ZOption {
-	return func(o *c1zOptions) {
-		o.syncLimit = limit
 	}
 }
 

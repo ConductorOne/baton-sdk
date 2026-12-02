@@ -59,7 +59,7 @@ Scope is "remove the functionality", not "relocate it behind a hook" and not
 ### Pebble ignores these options
 
 `pebbleDriver.OpenStore` reads `TmpDir`, `DecoderOptions`, `ReadOnly`,
-`EncoderConcurrency`, `SyncLimit`, `SkipCleanup`, `DisableGrantDigestIndex`,
+`EncoderConcurrency`, `DisableGrantDigestIndex`,
 `PayloadEncoding`, `DecoderPool`, `MaxDecoded*` (`pebble_store.go:120-140`).
 `Pragmas`, `V2GrantsWriter`, `skipVacuum`, `bulkLoad` are read only by the
 SQLite constructor. External non-test users of `WithPragma`: three calls in
@@ -80,7 +80,7 @@ SQLite constructor. External non-test users of `WithPragma`: three calls in
 Declared in a deleted file and still used by a staying file (relocate to
 `options.go`): `C1ZOption`, `c1zOptions` and its fields, `WithTmpDir`,
 `WithDecoderOptions`, `WithReadOnly`, `WithEncoderConcurrency`,
-`WithSkipCleanup`, `WithSyncLimit`, `WithEngine`, `WithGrantDigestIndex`,
+`WithEngine`, `WithGrantDigestIndex`,
 `WithPayloadEncoding`. Deleted with the engine: `pragma`, `WithPragma`,
 `WithSkipVacuum`, `WithBulkLoad`, `WithV2GrantsWriter`, `StorePragma`,
 `StoreOptions.Pragmas`, `StoreOptions.V2GrantsWriter`, `cleanupDbDir`,

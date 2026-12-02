@@ -879,15 +879,7 @@ func (r *Records) PutAsset(ctx context.Context, assetRef *v2.AssetRef, contentTy
 	return r.PutAssetRecord(ctx, rec)
 }
 
-// Cleanup on the bare Engine is a no-op. The real Pebble
-// retention policy lives on pkg/dotc1z's Pebble store wrapper
-// (pebble_store.go) — it needs access to caller-supplied options
-// (SyncLimit, SkipCleanup) that the engine itself doesn't track,
-// plus the dirty-flag plumbing on the wrapper.
-//
-// Callers that open through dotc1z.NewStore(..., WithEngine(EnginePebble))
-// get the real Cleanup; callers that use a bare Engine (unit tests,
-// embedding) silently get retention=disabled. Kept so the engine
+// Cleanup is a no-op: a c1z holds exactly one sync. Kept so the engine
 // serves the writer-shaped call sites that predate the layer collapse
 // (the bare engine is deliberately NOT a full connectorstore.Writer —
 // see the Adapter alias doc).
