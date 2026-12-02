@@ -42,8 +42,10 @@ func TestTransportUserAgent(t *testing.T) {
 				},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					receivedUserAgent := make(chan string, 1)
 					srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						_, _ = io.WriteString(w, r.UserAgent())
+						receivedUserAgent <- r.UserAgent()
+						w.WriteHeader(http.StatusOK)
 					}))
 					srv.EnableHTTP2 = http2
 					srv.StartTLS()
@@ -68,9 +70,9 @@ func TestTransportUserAgent(t *testing.T) {
 						wantProto = 2
 					}
 					require.Equal(t, wantProto, resp.ProtoMajor)
-					body, err := io.ReadAll(resp.Body)
+					_, err = io.Copy(io.Discard, resp.Body)
 					require.NoError(t, err)
-					require.Equal(t, tc.want, string(body))
+					require.Equal(t, tc.want, <-receivedUserAgent)
 				})
 			}
 		})
