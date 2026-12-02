@@ -264,7 +264,7 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 			v1.Task_builder{Id: "second", Hello: &v1.Task_HelloTask{}}.Build(),
 		},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	first, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "first", first.GetId())
@@ -280,7 +280,7 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 
 func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
 	sc := newFakeBatonServiceClient(nil)
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
@@ -295,7 +295,7 @@ func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
 	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksErr = status.Error(codes.Canceled, "poll canceled")
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	core, logs := observer.New(zap.ErrorLevel)
 	ctx, cancel := context.WithCancel(ctxzap.ToContext(context.Background(), zap.New(core)))
 	cancel()
@@ -484,9 +484,28 @@ func TestIsRetryableHelloErrorClassification(t *testing.T) {
 		{"aborted", status.Error(codes.Aborted, "race"), true},
 		{"plain-error", errors.New("boom"), true},
 	}
+	grpcCases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, true},
+		{"ctx-canceled", context.Canceled, true},
+		{"ctx-deadline", context.DeadlineExceeded, true},
+		{"unauthenticated", status.Error(codes.Unauthenticated, "bad token"), false},
+		{"not-found", status.Error(codes.NotFound, "nope"), false},
+		{"unavailable", status.Error(codes.Unavailable, "busy"), true},
+		{"deadline-exceeded-status", status.Error(codes.DeadlineExceeded, "slow"), true},
+		{"plain-error", errors.New("boom"), true},
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, isRetryableHelloError(tc.err))
+		})
+	}
+	for _, tc := range grpcCases {
+		t.Run("grpc/"+tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, IsRetryableGRPCError(tc.err))
 		})
 	}
 }

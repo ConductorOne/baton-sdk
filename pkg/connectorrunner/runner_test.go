@@ -194,6 +194,66 @@ func TestRunDrainCancelsBlockedFetchWithoutCancelingTask(t *testing.T) {
 	require.Empty(t, logs.All())
 }
 
+func TestRun_NextErrorHandling(t *testing.T) {
+	t.Parallel()
+
+	t.Run("permanent grpc error stops the runner", func(t *testing.T) {
+		t.Parallel()
+		cause := status.Error(codes.NotFound, "connector not found")
+		tm := &errTaskManager{err: fmt.Errorf("wrapped: %w", cause)}
+		runner := &connectorRunner{tasks: tm, taskConcurrency: 1}
+
+		err := runner.run(context.Background())
+		require.ErrorIs(t, err, cause)
+		require.Equal(t, int64(1), tm.nextCalls.Load())
+	})
+
+	t.Run("other errors keep polling", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(ErrSigTerm)
+
+		tm := &errTaskManager{err: status.Error(codes.Unavailable, "down")}
+		runner := &connectorRunner{tasks: tm, taskConcurrency: 1}
+
+		errCh := make(chan error, 1)
+		go func() { errCh <- runner.run(ctx) }()
+
+		require.Eventually(t, func() bool { return tm.nextCalls.Load() >= 1 }, time.Second, time.Millisecond)
+		select {
+		case err := <-errCh:
+			require.Fail(t, "runner exited on a retryable error", "%v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		cancel(ErrSigTerm)
+		select {
+		case err := <-errCh:
+			require.NoError(t, err)
+		case <-time.After(time.Second):
+			require.Fail(t, "timed out waiting for runner to stop")
+		}
+	})
+}
+
+type errTaskManager struct {
+	err       error
+	nextCalls atomic.Int64
+}
+
+func (m *errTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, error) {
+	m.nextCalls.Add(1)
+	return nil, 0, m.err
+}
+
+func (m *errTaskManager) Process(ctx context.Context, task *v1.Task, cc types.ConnectorClient) error {
+	return errors.New("errTaskManager should not process tasks")
+}
+
+func (m *errTaskManager) ShouldDebug() bool { return false }
+
+func (m *errTaskManager) GetTempDir() string { return "" }
+
 func waitForStartedTasks(t *testing.T, started <-chan struct{}, count int) {
 	t.Helper()
 	for range count {
