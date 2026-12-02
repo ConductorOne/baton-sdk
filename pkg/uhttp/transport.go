@@ -51,7 +51,10 @@ func NewTransport(ctx context.Context, options ...Option) (*Transport, error) {
 	for _, opt := range options {
 		opt.Apply(t)
 	}
-	t.userAgent = t.userAgent + " baton-sdk/" + sdk.Version
+	if t.userAgent != "" {
+		t.userAgent += " "
+	}
+	t.userAgent += "baton-sdk/" + sdk.Version
 
 	_, err := t.cycle(ctx)
 	if err != nil {
