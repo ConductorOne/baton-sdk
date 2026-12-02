@@ -15,10 +15,67 @@ import (
 	"testing"
 	"time"
 
+	"github.com/conductorone/baton-sdk/pkg/sdk"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+func TestTransportUserAgent(t *testing.T) {
+	sdkUserAgent := "baton-sdk/" + sdk.Version
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2=%t", http2), func(t *testing.T) {
+			for _, tc := range []struct {
+				name             string
+				options          []Option
+				requestUserAgent string
+				want             string
+			}{
+				{name: "default", want: sdkUserAgent},
+				{name: "explicit empty", options: []Option{WithUserAgent("")}, want: sdkUserAgent},
+				{name: "custom", options: []Option{WithUserAgent("test-connector/1.0")}, want: "test-connector/1.0 " + sdkUserAgent},
+				{
+					name:             "request override",
+					options:          []Option{WithUserAgent("test-connector/1.0")},
+					requestUserAgent: "request-agent/2.0",
+					want:             "request-agent/2.0",
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						_, _ = io.WriteString(w, r.UserAgent())
+					}))
+					srv.EnableHTTP2 = http2
+					srv.StartTLS()
+					t.Cleanup(srv.Close)
+
+					tlsConfig := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+					options := append([]Option{WithTLSClientConfig(tlsConfig)}, tc.options...)
+					transport, err := NewTransport(t.Context(), options...)
+					require.NoError(t, err)
+					t.Cleanup(transport.baseTransport.CloseIdleConnections)
+					client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+					req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+					require.NoError(t, err)
+					if tc.requestUserAgent != "" {
+						req.Header.Set("User-Agent", tc.requestUserAgent)
+					}
+					resp, err := client.Do(req)
+					require.NoError(t, err)
+					defer resp.Body.Close()
+					wantProto := 1
+					if http2 {
+						wantProto = 2
+					}
+					require.Equal(t, wantProto, resp.ProtoMajor)
+					body, err := io.ReadAll(resp.Body)
+					require.NoError(t, err)
+					require.Equal(t, tc.want, string(body))
+				})
+			}
+		})
+	}
+}
 
 // connCountingServer is an httptest server that counts connections the
 // server has accepted and seen closed.
