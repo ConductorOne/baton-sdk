@@ -19,6 +19,8 @@ import (
 	"github.com/conductorone/baton-sdk/pkg/healthcheck"
 	"github.com/conductorone/baton-sdk/pkg/synccompactor"
 	"golang.org/x/sync/semaphore"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
@@ -140,12 +142,17 @@ func (c *connectorRunner) Run(ctx context.Context) error {
 
 	sigChan := make(chan os.Signal, 1)
 	signals := []os.Signal{os.Interrupt}
-	if drain := drainSignal(); drain != nil {
-		signals = append(signals, drain)
+	var drainRequested chan struct{}
+	if !c.oneShot {
+		if _, ok := c.tasks.(tasks.DrainableManager); ok {
+			if drain := drainSignal(); drain != nil {
+				signals = append(signals, drain)
+				drainRequested = make(chan struct{})
+			}
+		}
 	}
 	signal.Notify(sigChan, signals...)
 	defer signal.Stop(sigChan)
-	drainRequested := make(chan struct{})
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -307,13 +314,20 @@ func (c *connectorRunner) runWithDrain(ctx context.Context, drain <-chan struct{
 
 			// Ask the manager for local or remote work. With batched task managers,
 			// the manager owns remote poll deadlines while it buffers local tasks.
-			nextCtx := pollCtx
-			if draining {
-				nextCtx = ctx
+			polling := !draining
+			nextCtx := ctx
+			if polling {
+				nextCtx = pollCtx
 			}
 			nextTask, nextCheckAfterFromManager, err := c.tasks.Next(nextCtx)
 			beginDrain()
 			if err != nil {
+				if draining && polling && pollCtx.Err() != nil && ctx.Err() == nil &&
+					(errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled) {
+					l.Debug("runner: task poll canceled for drain")
+					sem.Release(1)
+					continue
+				}
 				// TODO(morgabra) Use a library with jitter for this?
 				errCount++
 				nextCheckAfter = c.backoff(ctx, errCount)

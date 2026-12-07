@@ -16,7 +16,7 @@ import (
 
 func TestDrainSignalStopsIdleRunner(t *testing.T) {
 	if os.Getenv("BATON_DRAIN_TEST_CHILD") == "1" {
-		tasks := newIdleTaskManager(time.Hour)
+		tasks := &drainableIdleTaskManager{newIdleTaskManager(time.Hour)}
 		runner := &connectorRunner{tasks: tasks, taskConcurrency: 1}
 		go func() {
 			<-tasks.firstNext
@@ -30,7 +30,7 @@ func TestDrainSignalStopsIdleRunner(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDrainSignalStopsIdleRunner$")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDrainSignalStopsIdleRunner$") //nolint:gosec // Run the current test binary with a fixed test selector.
 	cmd.Env = append(os.Environ(), "BATON_DRAIN_TEST_CHILD=1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -50,3 +50,7 @@ func TestDrainSignalStopsIdleRunner(t *testing.T) {
 		t.Fatalf("child did not drain after SIGUSR1: %v", err)
 	}
 }
+
+type drainableIdleTaskManager struct{ *idleTaskManager }
+
+func (*drainableIdleTaskManager) BeginDrain() {}

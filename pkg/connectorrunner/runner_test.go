@@ -9,6 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	connectorwrapperV1 "github.com/conductorone/baton-sdk/pb/c1/connector_wrapper/v1"
 	v1 "github.com/conductorone/baton-sdk/pb/c1/connectorapi/baton/v1"
 	"github.com/conductorone/baton-sdk/pkg/types"
@@ -163,7 +169,8 @@ func TestRunDrainProcessesTaskReturnedByInFlightFetch(t *testing.T) {
 }
 
 func TestRunDrainCancelsBlockedFetchWithoutCancelingTask(t *testing.T) {
-	ctx, cancel := context.WithCancelCause(context.Background())
+	core, logs := observer.New(zap.ErrorLevel)
+	ctx, cancel := context.WithCancelCause(ctxzap.ToContext(context.Background(), zap.New(core)))
 	defer cancel(ErrSigTerm)
 	tm := &cancelableFetchTaskManager{fetching: make(chan struct{})}
 	runner := &connectorRunner{tasks: tm, taskConcurrency: 1}
@@ -184,6 +191,7 @@ func TestRunDrainCancelsBlockedFetchWithoutCancelingTask(t *testing.T) {
 		t.Fatal("runner did not stop a blocked fetch")
 	}
 	require.NoError(t, ctx.Err())
+	require.Empty(t, logs.All())
 }
 
 func waitForStartedTasks(t *testing.T, started <-chan struct{}, count int) {
@@ -326,7 +334,7 @@ func (m *cancelableFetchTaskManager) Next(ctx context.Context) (*v1.Task, time.D
 	}
 	close(m.fetching)
 	<-ctx.Done()
-	return nil, 0, ctx.Err()
+	return nil, 0, status.Error(codes.Canceled, "poll canceled")
 }
 
 func (m *cancelableFetchTaskManager) BeginDrain() { m.draining.Store(true) }

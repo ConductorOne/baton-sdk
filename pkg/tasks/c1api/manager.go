@@ -283,7 +283,11 @@ func (c *c1ApiTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, e
 			c.taskQueue.setNextPoll(fetchedPoll)
 			c.taskQueue.enqueue(resp.GetTasks())
 		} else {
-			l.Error("c1_api_task_manager.Next(): failed to top up task batch", zap.Error(err))
+			if ctx.Err() != nil && (errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled) {
+				l.Debug("c1_api_task_manager.Next(): task batch fetch canceled", zap.Error(err))
+			} else {
+				l.Error("c1_api_task_manager.Next(): failed to top up task batch", zap.Error(err))
+			}
 			if task == nil {
 				// our queue is empty, and we can't fetch more, thats an error.
 				return nil, 0, err

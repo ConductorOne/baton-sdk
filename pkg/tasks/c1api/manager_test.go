@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -280,6 +283,20 @@ func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, task)
 	require.Equal(t, 1, sc.getTaskCalls)
+}
+
+func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
+	enableGetTasks(t)
+	sc := newFakeBatonServiceClient(nil)
+	sc.getTasksErr = status.Error(codes.Canceled, "poll canceled")
+	mgr := newTestManager(sc)
+	core, logs := observer.New(zap.ErrorLevel)
+	ctx, cancel := context.WithCancel(ctxzap.ToContext(context.Background(), zap.New(core)))
+	cancel()
+
+	_, _, err := mgr.Next(ctx)
+	require.Equal(t, codes.Canceled, status.Code(err))
+	require.Empty(t, logs.All())
 }
 
 func TestNextSendsKnownTaskIDs(t *testing.T) {
