@@ -101,6 +101,91 @@ func TestRun_TaskConcurrencyCapsProcessing(t *testing.T) {
 	}
 }
 
+func TestRunDrainWaitsForActiveTasks(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(ErrSigTerm)
+	tm := newBlockingTaskManager(5)
+	runner := &connectorRunner{cw: noopClientWrapper{}, tasks: tm, taskConcurrency: 2}
+	drain := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- runner.runWithDrain(ctx, drain) }()
+
+	waitForStartedTasks(t, tm.started, 2)
+	close(drain)
+	select {
+	case err := <-done:
+		t.Fatalf("drained before active tasks completed: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	tm.releaseOne()
+	select {
+	case err := <-done:
+		t.Fatalf("drained while a task remained active: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	tm.releaseOne()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("runner did not finish draining")
+	}
+	require.Equal(t, int64(2), tm.nextCalls.Load())
+}
+
+func TestRunDrainProcessesTaskReturnedByInFlightFetch(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(ErrSigTerm)
+	tm := &inFlightFetchTaskManager{
+		fetching:  make(chan struct{}),
+		release:   make(chan struct{}),
+		processed: make(chan struct{}),
+	}
+	runner := &connectorRunner{cw: noopClientWrapper{}, tasks: tm, taskConcurrency: 1}
+	drain := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- runner.runWithDrain(ctx, drain) }()
+	<-tm.fetching
+	close(drain)
+	close(tm.release)
+	select {
+	case <-tm.processed:
+	case <-time.After(time.Second):
+		t.Fatal("fetched task was not processed")
+	}
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("runner did not finish draining")
+	}
+	require.Equal(t, int64(2), tm.nextCalls.Load())
+}
+
+func TestRunDrainCancelsBlockedFetchWithoutCancelingTask(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(ErrSigTerm)
+	tm := &cancelableFetchTaskManager{fetching: make(chan struct{})}
+	runner := &connectorRunner{tasks: tm, taskConcurrency: 1}
+	drain := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- runner.runWithDrain(ctx, drain) }()
+
+	select {
+	case <-tm.fetching:
+	case <-time.After(time.Second):
+		t.Fatal("runner did not start fetching")
+	}
+	close(drain)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("runner did not stop a blocked fetch")
+	}
+	require.NoError(t, ctx.Err())
+}
+
 func waitForStartedTasks(t *testing.T, started <-chan struct{}, count int) {
 	t.Helper()
 	for range count {
@@ -161,6 +246,7 @@ type blockingTaskManager struct {
 	nextCalls  atomic.Int64
 	active     atomic.Int64
 	maxActive  atomic.Int64
+	draining   atomic.Bool
 	started    chan struct{}
 	release    chan struct{}
 }
@@ -177,6 +263,9 @@ func (m *blockingTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
+	if m.draining.Load() {
+		return nil, 0, nil
+	}
 
 	call := m.nextCalls.Add(1)
 	if int(call) > m.totalTasks {
@@ -189,6 +278,66 @@ func (m *blockingTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration
 		Hello:  &v1.Task_HelloTask{},
 	}.Build(), 0, nil
 }
+
+func (m *blockingTaskManager) BeginDrain() {
+	m.draining.Store(true)
+}
+
+type inFlightFetchTaskManager struct {
+	fetching  chan struct{}
+	release   chan struct{}
+	processed chan struct{}
+	draining  atomic.Bool
+	nextCalls atomic.Int64
+}
+
+func (m *inFlightFetchTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, error) {
+	call := m.nextCalls.Add(1)
+	if call == 1 {
+		close(m.fetching)
+		<-m.release
+		return v1.Task_builder{Id: "fetched-before-drain", Hello: &v1.Task_HelloTask{}}.Build(), 0, nil
+	}
+	if m.draining.Load() {
+		return nil, 0, nil
+	}
+	return nil, 0, errors.New("fetch continued after drain")
+}
+
+func (m *inFlightFetchTaskManager) BeginDrain() { m.draining.Store(true) }
+
+func (m *inFlightFetchTaskManager) Process(context.Context, *v1.Task, types.ConnectorClient) error {
+	close(m.processed)
+	return nil
+}
+
+func (m *inFlightFetchTaskManager) ShouldDebug() bool { return false }
+
+func (m *inFlightFetchTaskManager) GetTempDir() string { return "" }
+
+type cancelableFetchTaskManager struct {
+	fetching chan struct{}
+	draining atomic.Bool
+}
+
+func (m *cancelableFetchTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, error) {
+	if m.draining.Load() {
+		return nil, 0, nil
+	}
+	close(m.fetching)
+	<-ctx.Done()
+	return nil, 0, ctx.Err()
+}
+
+func (m *cancelableFetchTaskManager) BeginDrain() { m.draining.Store(true) }
+
+func (m *cancelableFetchTaskManager) Process(context.Context, *v1.Task, types.ConnectorClient) error {
+	return errors.New("cancelableFetchTaskManager should not process tasks")
+}
+
+func (m *cancelableFetchTaskManager) ShouldDebug() bool { return false }
+
+func (m *cancelableFetchTaskManager) GetTempDir() string { return "" }
 
 func (m *blockingTaskManager) Process(ctx context.Context, task *v1.Task, cc types.ConnectorClient) error {
 	active := m.active.Add(1)

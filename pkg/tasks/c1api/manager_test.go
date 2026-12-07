@@ -246,6 +246,42 @@ func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
 	require.Len(t, sc.getTasksReqs, 1, "expected one GetTasks call")
 }
 
+func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
+	enableGetTasks(t)
+	sc := newFakeBatonServiceClient(nil)
+	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
+		Tasks: []*v1.Task{
+			v1.Task_builder{Id: "first", Hello: &v1.Task_HelloTask{}}.Build(),
+			v1.Task_builder{Id: "second", Hello: &v1.Task_HelloTask{}}.Build(),
+		},
+	}.Build()
+	mgr := newTestManager(sc)
+	first, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "first", first.GetId())
+	mgr.BeginDrain()
+	second, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "second", second.GetId())
+	last, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, last)
+	require.Len(t, sc.getTasksReqs, 1)
+}
+
+func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
+	sc := newFakeBatonServiceClient(nil)
+	mgr := newTestManager(sc)
+
+	_, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	mgr.BeginDrain()
+	task, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, task)
+	require.Equal(t, 1, sc.getTaskCalls)
+}
+
 func TestNextSendsKnownTaskIDs(t *testing.T) {
 	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()

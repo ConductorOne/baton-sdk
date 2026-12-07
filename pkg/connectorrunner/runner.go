@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/conductorone/baton-sdk/pkg/bid"
@@ -138,14 +139,36 @@ func (c *connectorRunner) Run(ctx context.Context) error {
 	}
 
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt)
+	signals := []os.Signal{os.Interrupt}
+	if drain := drainSignal(); drain != nil {
+		signals = append(signals, drain)
+	}
+	signal.Notify(sigChan, signals...)
+	defer signal.Stop(sigChan)
+	drainRequested := make(chan struct{})
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		for range sigChan {
-			cancel(ErrSigTerm)
+		for {
+			select {
+			case sig := <-sigChan:
+				if sig == os.Interrupt {
+					cancel(ErrSigTerm)
+					continue
+				}
+				select {
+				case <-drainRequested:
+				default:
+					ctxzap.Extract(ctx).Info("runner: drain requested", zap.String("signal", sig.String()))
+					close(drainRequested)
+				}
+			case <-done:
+				return
+			}
 		}
 	}()
 
-	err = c.run(ctx)
+	err = c.runWithDrain(ctx, drainRequested)
 	if err != nil {
 		return err
 	}
@@ -203,7 +226,25 @@ func (c *connectorRunner) backoff(_ context.Context, errCount int) time.Duration
 }
 
 func (c *connectorRunner) run(ctx context.Context) error {
+	return c.runWithDrain(ctx, nil)
+}
+
+func (c *connectorRunner) runWithDrain(ctx context.Context, drain <-chan struct{}) error {
 	l := ctxzap.Extract(ctx)
+	pollCtx, cancelPoll := context.WithCancel(ctx)
+	defer cancelPoll()
+	if drain != nil {
+		drainSignalCh := drain
+		pollDone := make(chan struct{})
+		defer close(pollDone)
+		go func() {
+			select {
+			case <-drainSignalCh:
+				cancelPoll()
+			case <-pollDone:
+			}
+		}()
+	}
 
 	if !c.oneShot && c.taskConcurrency != field.TaskConcurrencySchemaDefault {
 		l.Info("runner: task concurrency", zap.Int("slots", c.taskConcurrency))
@@ -213,12 +254,42 @@ func (c *connectorRunner) run(ctx context.Context) error {
 
 	nextCheckAfter := time.Second * 0
 	errCount := 0
-	stopForLoop := false
+	var stopForLoop atomic.Bool
+	draining := false
+	var drainable tasks.DrainableManager
+	beginDrain := func() {
+		if drain == nil {
+			return
+		}
+		select {
+		case <-drain:
+			drain = nil
+			draining = true
+			drainable, _ = c.tasks.(tasks.DrainableManager)
+			if drainable != nil {
+				drainable.BeginDrain()
+			}
+		default:
+		}
+	}
+	waitForTasks := func() error {
+		if err := sem.Acquire(ctx, int64(c.taskConcurrency)); err != nil {
+			return c.handleContextCancel(ctx)
+		}
+		l.Info("runner: drain complete")
+		return nil
+	}
 	var err error
-	for !stopForLoop {
+	for !stopForLoop.Load() {
+		beginDrain()
+		if draining {
+			nextCheckAfter = 0
+		}
 		select {
 		case <-ctx.Done():
 			return c.handleContextCancel(ctx)
+		case <-drain:
+			continue
 		case <-time.After(nextCheckAfter):
 			l.Debug("runner: claiming worker")
 			// Acquire a worker slot before we call Next() so we don't claim a task before we can actually process it.
@@ -227,11 +298,21 @@ func (c *connectorRunner) run(ctx context.Context) error {
 				l.Error("runner: error acquiring semaphore to claim worker", zap.Error(err))
 				return c.handleContextCancel(ctx)
 			}
+			beginDrain()
+			if draining && drainable == nil {
+				sem.Release(1)
+				return waitForTasks()
+			}
 			l.Debug("runner: worker claimed, checking for next task")
 
 			// Ask the manager for local or remote work. With batched task managers,
 			// the manager owns remote poll deadlines while it buffers local tasks.
-			nextTask, nextCheckAfterFromManager, err := c.tasks.Next(ctx)
+			nextCtx := pollCtx
+			if draining {
+				nextCtx = ctx
+			}
+			nextTask, nextCheckAfterFromManager, err := c.tasks.Next(nextCtx)
+			beginDrain()
 			if err != nil {
 				// TODO(morgabra) Use a library with jitter for this?
 				errCount++
@@ -247,6 +328,9 @@ func (c *connectorRunner) run(ctx context.Context) error {
 			// nil tasks mean there are no tasks to process.
 			if nextTask == nil {
 				sem.Release(1)
+				if draining {
+					return waitForTasks()
+				}
 				l.Debug("runner: no tasks to process", zap.Duration("next_check_after", nextCheckAfter))
 				if c.oneShot {
 					l.Debug("runner: one-shot mode enabled. Exiting.")
@@ -281,7 +365,7 @@ func (c *connectorRunner) run(ctx context.Context) error {
 				err := c.processTask(ctx, t)
 				if err != nil {
 					if strings.Contains(err.Error(), "grpc: the client connection is closing") {
-						stopForLoop = true
+						stopForLoop.Store(true)
 					}
 					l.Error("runner: error processing task", zap.Error(err), zap.String("task_id", t.GetId()), zap.String("task_type", tasks.GetType(t).String()))
 					return
@@ -293,7 +377,7 @@ func (c *connectorRunner) run(ctx context.Context) error {
 		}
 	}
 
-	if stopForLoop {
+	if stopForLoop.Load() {
 		return fmt.Errorf("unable to communicate with gRPC server")
 	}
 

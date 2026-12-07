@@ -16,6 +16,11 @@ type Manager interface {
 	GetTempDir() string
 }
 
+// DrainableManager returns buffered tasks without fetching more after BeginDrain.
+type DrainableManager interface {
+	BeginDrain()
+}
+
 type TaskHandler interface {
 	HandleTask(ctx context.Context) error
 }
