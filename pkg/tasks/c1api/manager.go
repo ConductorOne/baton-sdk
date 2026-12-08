@@ -61,6 +61,7 @@ type c1ApiTaskManager struct {
 	serviceClient                       BatonServiceClient
 	taskQueue                           *taskQueue
 	getTasksEnabled                     bool
+	draining                            bool
 	tempDir                             string
 	skipFullSync                        bool
 	externalResourceC1Z                 string
@@ -206,10 +207,20 @@ func isRetryableHelloError(err error) bool {
 	}
 }
 
+func (c *c1ApiTaskManager) BeginDrain() {
+	c.draining = true
+}
+
 // Next fetches the next task to run. The connector runner calls Next serially
 // from its scheduler loop, so no synchronization is required here — Process is
 // the side that runs concurrently and it shares no mutable state with Next.
 func (c *c1ApiTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, error) {
+	if c.draining {
+		if c.getTasksEnabled {
+			return c.taskQueue.take(), 0, nil
+		}
+		return nil, 0, nil
+	}
 	ctx, span := tracer.Start(ctx, "c1ApiTaskManager.Next", trace.WithNewRoot())
 	ctx = uotelzap.WithSpanLogFields(ctx)
 	var err error
@@ -272,7 +283,11 @@ func (c *c1ApiTaskManager) Next(ctx context.Context) (*v1.Task, time.Duration, e
 			c.taskQueue.setNextPoll(fetchedPoll)
 			c.taskQueue.enqueue(resp.GetTasks())
 		} else {
-			l.Error("c1_api_task_manager.Next(): failed to top up task batch", zap.Error(err))
+			if ctx.Err() != nil && (errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled) {
+				l.Debug("c1_api_task_manager.Next(): task batch fetch canceled", zap.Error(err))
+			} else {
+				l.Error("c1_api_task_manager.Next(): failed to top up task batch", zap.Error(err))
+			}
 			if task == nil {
 				// our queue is empty, and we can't fetch more, thats an error.
 				return nil, 0, err

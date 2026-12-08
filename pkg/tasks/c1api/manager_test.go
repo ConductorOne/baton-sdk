@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -244,6 +247,56 @@ func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, task2.GetId(), got2.GetId())
 	require.Len(t, sc.getTasksReqs, 1, "expected one GetTasks call")
+}
+
+func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
+	enableGetTasks(t)
+	sc := newFakeBatonServiceClient(nil)
+	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
+		Tasks: []*v1.Task{
+			v1.Task_builder{Id: "first", Hello: &v1.Task_HelloTask{}}.Build(),
+			v1.Task_builder{Id: "second", Hello: &v1.Task_HelloTask{}}.Build(),
+		},
+	}.Build()
+	mgr := newTestManager(sc)
+	first, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "first", first.GetId())
+	mgr.BeginDrain()
+	second, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "second", second.GetId())
+	last, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, last)
+	require.Len(t, sc.getTasksReqs, 1)
+}
+
+func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
+	sc := newFakeBatonServiceClient(nil)
+	mgr := newTestManager(sc)
+
+	_, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	mgr.BeginDrain()
+	task, _, err := mgr.Next(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, task)
+	require.Equal(t, 1, sc.getTaskCalls)
+}
+
+func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
+	enableGetTasks(t)
+	sc := newFakeBatonServiceClient(nil)
+	sc.getTasksErr = status.Error(codes.Canceled, "poll canceled")
+	mgr := newTestManager(sc)
+	core, logs := observer.New(zap.ErrorLevel)
+	ctx, cancel := context.WithCancel(ctxzap.ToContext(context.Background(), zap.New(core)))
+	cancel()
+
+	_, _, err := mgr.Next(ctx)
+	require.Equal(t, codes.Canceled, status.Code(err))
+	require.Empty(t, logs.All())
 }
 
 func TestNextSendsKnownTaskIDs(t *testing.T) {
