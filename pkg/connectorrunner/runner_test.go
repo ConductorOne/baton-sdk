@@ -219,11 +219,12 @@ func TestRun_NextErrorHandling(t *testing.T) {
 		errCh := make(chan error, 1)
 		go func() { errCh <- runner.run(ctx) }()
 
-		require.Eventually(t, func() bool { return tm.nextCalls.Load() >= 1 }, time.Second, time.Millisecond)
+		// The first retry waits backoff(1) = 1s.
+		require.Eventually(t, func() bool { return tm.nextCalls.Load() >= 2 }, 3*time.Second, 10*time.Millisecond)
 		select {
 		case err := <-errCh:
 			require.Fail(t, "runner exited on a retryable error", "%v", err)
-		case <-time.After(50 * time.Millisecond):
+		default:
 		}
 
 		cancel(ErrSigTerm)

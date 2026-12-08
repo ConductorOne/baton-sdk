@@ -190,7 +190,8 @@ func isRetryableHelloError(err error) bool {
 // IsRetryableGRPCError classifies errors from calls to C1. Non-gRPC and
 // unclassified errors are treated as retryable by default; known-permanent
 // gRPC codes (auth, malformed, unimplemented, missing tenant/connector,
-// server-side precondition) will not succeed on a retry.
+// server-side precondition) will not succeed on a retry. A nil error and the
+// context sentinels are not special-cased: both come back retryable.
 func IsRetryableGRPCError(err error) bool {
 	st, ok := status.FromError(err)
 	if !ok {

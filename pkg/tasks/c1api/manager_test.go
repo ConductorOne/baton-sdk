@@ -3,6 +3,7 @@ package c1api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -484,7 +485,15 @@ func TestIsRetryableHelloErrorClassification(t *testing.T) {
 		{"aborted", status.Error(codes.Aborted, "race"), true},
 		{"plain-error", errors.New("boom"), true},
 	}
-	grpcCases := []struct {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, isRetryableHelloError(tc.err))
+		})
+	}
+}
+
+func TestIsRetryableGRPCError(t *testing.T) {
+	cases := []struct {
 		name string
 		err  error
 		want bool
@@ -493,18 +502,21 @@ func TestIsRetryableHelloErrorClassification(t *testing.T) {
 		{"ctx-canceled", context.Canceled, true},
 		{"ctx-deadline", context.DeadlineExceeded, true},
 		{"unauthenticated", status.Error(codes.Unauthenticated, "bad token"), false},
+		{"permission-denied", status.Error(codes.PermissionDenied, "forbidden"), false},
+		{"invalid-argument", status.Error(codes.InvalidArgument, "malformed"), false},
+		{"unimplemented", status.Error(codes.Unimplemented, "no"), false},
+		{"failed-precondition", status.Error(codes.FailedPrecondition, "state"), false},
 		{"not-found", status.Error(codes.NotFound, "nope"), false},
+		{"wrapped-not-found", fmt.Errorf("poll: %w", status.Error(codes.NotFound, "nope")), false},
 		{"unavailable", status.Error(codes.Unavailable, "busy"), true},
 		{"deadline-exceeded-status", status.Error(codes.DeadlineExceeded, "slow"), true},
+		{"resource-exhausted", status.Error(codes.ResourceExhausted, "rl"), true},
+		{"internal", status.Error(codes.Internal, "hiccup"), true},
+		{"aborted", status.Error(codes.Aborted, "race"), true},
 		{"plain-error", errors.New("boom"), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, isRetryableHelloError(tc.err))
-		})
-	}
-	for _, tc := range grpcCases {
-		t.Run("grpc/"+tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, IsRetryableGRPCError(tc.err))
 		})
 	}
