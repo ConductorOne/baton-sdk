@@ -256,7 +256,6 @@ func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
 }
 
 func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{
@@ -264,7 +263,7 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 			v1.Task_builder{Id: "second", Hello: &v1.Task_HelloTask{}}.Build(),
 		},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	first, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "first", first.GetId())
@@ -279,8 +278,9 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 }
 
 func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
+	disableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
@@ -292,10 +292,9 @@ func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
 }
 
 func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksErr = status.Error(codes.Canceled, "poll canceled")
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	core, logs := observer.New(zap.ErrorLevel)
 	ctx, cancel := context.WithCancel(ctxzap.ToContext(context.Background(), zap.New(core)))
 	cancel()
