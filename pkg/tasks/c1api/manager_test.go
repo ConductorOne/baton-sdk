@@ -3,6 +3,7 @@ package c1api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -256,7 +257,6 @@ func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
 }
 
 func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{
@@ -264,7 +264,7 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 			v1.Task_builder{Id: "second", Hello: &v1.Task_HelloTask{}}.Build(),
 		},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	first, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "first", first.GetId())
@@ -279,8 +279,9 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 }
 
 func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
+	disableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
@@ -292,10 +293,9 @@ func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
 }
 
 func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksErr = status.Error(codes.Canceled, "poll canceled")
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	core, logs := observer.New(zap.ErrorLevel)
 	ctx, cancel := context.WithCancel(ctxzap.ToContext(context.Background(), zap.New(core)))
 	cancel()
@@ -487,6 +487,36 @@ func TestIsRetryableHelloErrorClassification(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, isRetryableHelloError(tc.err))
+		})
+	}
+}
+
+func TestIsRetryableGRPCError(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, true},
+		{"ctx-canceled", context.Canceled, true},
+		{"ctx-deadline", context.DeadlineExceeded, true},
+		{"unauthenticated", status.Error(codes.Unauthenticated, "bad token"), false},
+		{"permission-denied", status.Error(codes.PermissionDenied, "forbidden"), false},
+		{"invalid-argument", status.Error(codes.InvalidArgument, "malformed"), false},
+		{"unimplemented", status.Error(codes.Unimplemented, "no"), false},
+		{"failed-precondition", status.Error(codes.FailedPrecondition, "state"), false},
+		{"not-found", status.Error(codes.NotFound, "nope"), false},
+		{"wrapped-not-found", fmt.Errorf("poll: %w", status.Error(codes.NotFound, "nope")), false},
+		{"unavailable", status.Error(codes.Unavailable, "busy"), true},
+		{"deadline-exceeded-status", status.Error(codes.DeadlineExceeded, "slow"), true},
+		{"resource-exhausted", status.Error(codes.ResourceExhausted, "rl"), true},
+		{"internal", status.Error(codes.Internal, "hiccup"), true},
+		{"aborted", status.Error(codes.Aborted, "race"), true},
+		{"plain-error", errors.New("boom"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, IsRetryableGRPCError(tc.err))
 		})
 	}
 }

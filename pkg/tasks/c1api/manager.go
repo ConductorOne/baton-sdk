@@ -172,24 +172,27 @@ func (c *c1ApiTaskManager) Bootstrap(ctx context.Context, cc types.ConnectorClie
 	}
 }
 
-// isRetryableHelloError classifies Hello errors. Non-gRPC and unclassified
-// errors are treated as retryable by default; known-permanent gRPC codes
-// (auth, malformed, unimplemented, missing tenant/connector, server-side
-// precondition) short-circuit the retry loop.
+// isRetryableHelloError classifies Hello errors. The caller's own context
+// ending is not retryable: a gRPC status that wraps the context sentinel
+// still counts, so the check uses errors.Is. A bare codes.DeadlineExceeded
+// from the server carries no sentinel and falls through to IsRetryableGRPCError,
+// which treats it as transient.
 func isRetryableHelloError(err error) bool {
 	if err == nil {
 		return false
 	}
-	// If the caller's ctx already expired/cancelled, retrying would just burn
-	// time we no longer have. We check this via errors.Is on the sentinels so
-	// a gRPC-wrapped DeadlineExceeded that originated from our ctx still
-	// counts as non-retryable. A bare codes.DeadlineExceeded from the server
-	// (without a ctx sentinel in the chain) falls through to the default
-	// branch below and is treated as transient — that's the server-side
-	// timeout case, which can succeed on a retry.
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	return IsRetryableGRPCError(err)
+}
+
+// IsRetryableGRPCError classifies errors from calls to C1. Non-gRPC and
+// unclassified errors are treated as retryable by default; known-permanent
+// gRPC codes (auth, malformed, unimplemented, missing tenant/connector,
+// server-side precondition) will not succeed on a retry. A nil error and the
+// context sentinels are not special-cased: both come back retryable.
+func IsRetryableGRPCError(err error) bool {
 	st, ok := status.FromError(err)
 	if !ok {
 		return true
