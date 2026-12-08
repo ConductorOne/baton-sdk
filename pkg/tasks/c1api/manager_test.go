@@ -257,7 +257,6 @@ func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
 }
 
 func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{
@@ -280,6 +279,7 @@ func TestDrainReturnsQueuedTasksWithoutFetchingMore(t *testing.T) {
 }
 
 func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
+	disableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	mgr := newTestManager(t, sc)
 
@@ -293,7 +293,6 @@ func TestDrainStopsLegacyGetTaskPolling(t *testing.T) {
 }
 
 func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksErr = status.Error(codes.Canceled, "poll canceled")
 	mgr := newTestManager(t, sc)
