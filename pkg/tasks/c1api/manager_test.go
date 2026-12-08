@@ -124,47 +124,51 @@ func withFastBackoff(t *testing.T) {
 	})
 }
 
-func newTestManager(sc BatonServiceClient) *c1ApiTaskManager {
+func newTestManager(t *testing.T, sc BatonServiceClient) *c1ApiTaskManager {
+	t.Helper()
 	return &c1ApiTaskManager{
 		serviceClient:   sc,
 		taskQueue:       newTaskQueue(3),
-		getTasksEnabled: getTasksEnabledFromEnv(),
+		getTasksEnabled: getTasksEnabledFromEnv(t.Context()),
 	}
 }
 
-func enableGetTasks(t *testing.T) {
+func disableGetTasks(t *testing.T) {
 	t.Helper()
-	t.Setenv(getTasksEnv, "true")
+	t.Setenv(getTasksEnv, "false")
 }
 
 func TestBootstrapSucceedsOnFirstAttempt(t *testing.T) {
+	disableGetTasks(t)
 	sc := newFakeBatonServiceClient([]error{nil})
 	cc := &fakeConnectorClient{}
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	require.NoError(t, mgr.Bootstrap(context.Background(), cc))
 	require.Equal(t, 1, sc.helloCalls)
 }
 
 func TestBootstrapRetriesOnTransientFailure(t *testing.T) {
+	disableGetTasks(t)
 	withFastBackoff(t)
 
 	transient := status.Error(codes.Unavailable, "server busy")
 	sc := newFakeBatonServiceClient([]error{transient, transient, nil})
 	cc := &fakeConnectorClient{}
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	require.NoError(t, mgr.Bootstrap(context.Background(), cc))
 	require.Equal(t, 3, sc.helloCalls, "expected 3 Hello calls (2 transient failures + success)")
 }
 
 func TestBootstrapStopsOnNonRetryableError(t *testing.T) {
+	disableGetTasks(t)
 	withFastBackoff(t)
 
 	badCreds := status.Error(codes.Unauthenticated, "bad token")
 	sc := newFakeBatonServiceClient([]error{badCreds})
 	cc := &fakeConnectorClient{}
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	err := mgr.Bootstrap(context.Background(), cc)
 	require.Error(t, err, "expected Bootstrap to return an error for non-retryable Hello failure")
@@ -173,6 +177,7 @@ func TestBootstrapStopsOnNonRetryableError(t *testing.T) {
 }
 
 func TestBootstrapHonorsContextCancellationDuringBackoff(t *testing.T) {
+	disableGetTasks(t)
 	origInitial := initialHelloBackoff
 	origMax := maxHelloBackoff
 	initialHelloBackoff = 200 * time.Millisecond
@@ -189,7 +194,7 @@ func TestBootstrapHonorsContextCancellationDuringBackoff(t *testing.T) {
 	}
 	sc := newFakeBatonServiceClient(responses)
 	cc := &fakeConnectorClient{}
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -202,12 +207,13 @@ func TestBootstrapHonorsContextCancellationDuringBackoff(t *testing.T) {
 }
 
 func TestBootstrapPropagatesGetMetadataError(t *testing.T) {
+	disableGetTasks(t)
 	withFastBackoff(t)
 
 	sc := newFakeBatonServiceClient(nil)
 	cc := &fakeConnectorClient{}
 	cc.metadataErr.Store(status.Error(codes.PermissionDenied, "no metadata"))
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	err := mgr.Bootstrap(context.Background(), cc)
 	require.Error(t, err, "expected Bootstrap to return an error when GetMetadata fails")
@@ -216,20 +222,20 @@ func TestBootstrapPropagatesGetMetadataError(t *testing.T) {
 }
 
 func TestNextDoesNotSelfQueueHello(t *testing.T) {
+	disableGetTasks(t)
 	// With Bootstrap owning the startup handshake, Next() must no longer
 	// self-enqueue a Hello task. First Next() call should just poll C1.
 	sc := newFakeBatonServiceClient(nil)
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	task, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
 	require.True(t, task == nil || task.GetHello() == nil, "Next must not self-queue a Hello task, got %+v", task)
-	require.Equal(t, 1, sc.getTaskCalls, "expected default path to use GetTask once")
-	require.Empty(t, sc.getTasksReqs, "expected default path not to use GetTasks")
+	require.Equal(t, 1, sc.getTaskCalls, "expected GetTask once with GetTasks disabled")
+	require.Empty(t, sc.getTasksReqs, "expected no GetTasks call with GetTasks disabled")
 }
 
 func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
-	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	task2 := v1.Task_builder{Id: "bbbbbbbbbbbbbbbbbbbbbbbbbbb", Hello: &v1.Task_HelloTask{}}.Build()
 	sc := newFakeBatonServiceClient(nil)
@@ -237,7 +243,7 @@ func TestNextUsesGetTasksAndQueuesBatch(t *testing.T) {
 		Tasks:    []*v1.Task{task1, task2},
 		NextPoll: durationpb.New(time.Hour),
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	got1, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
@@ -300,14 +306,13 @@ func TestCancelledGetTasksDoesNotLogError(t *testing.T) {
 }
 
 func TestNextSendsKnownTaskIDs(t *testing.T) {
-	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	task2 := v1.Task_builder{Id: "bbbbbbbbbbbbbbbbbbbbbbbbbbb", Hello: &v1.Task_HelloTask{}}.Build()
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{task1, task2},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	got1, _, err := mgr.Next(context.Background())
 	require.NoError(t, err)
@@ -322,14 +327,13 @@ func TestNextSendsKnownTaskIDs(t *testing.T) {
 }
 
 func TestNextRequestsOnlyEnoughTasksToReachKnownTarget(t *testing.T) {
-	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	task2 := v1.Task_builder{Id: "bbbbbbbbbbbbbbbbbbbbbbbbbbb", Hello: &v1.Task_HelloTask{}}.Build()
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{task1, task2},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err, "Next first fetch")
@@ -343,7 +347,6 @@ func TestNextRequestsOnlyEnoughTasksToReachKnownTarget(t *testing.T) {
 }
 
 func TestNextDoesNotTopUpQueuedTasksBeforeNextPoll(t *testing.T) {
-	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	task2 := v1.Task_builder{Id: "bbbbbbbbbbbbbbbbbbbbbbbbbbb", Hello: &v1.Task_HelloTask{}}.Build()
 	sc := newFakeBatonServiceClient(nil)
@@ -351,7 +354,7 @@ func TestNextDoesNotTopUpQueuedTasksBeforeNextPoll(t *testing.T) {
 		Tasks:    []*v1.Task{task1, task2},
 		NextPoll: durationpb.New(time.Hour),
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err, "Next first fetch")
@@ -361,12 +364,11 @@ func TestNextDoesNotTopUpQueuedTasksBeforeNextPoll(t *testing.T) {
 }
 
 func TestNextReturnsWaitWhenBatchIsEmpty(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		NextPoll: durationpb.New(time.Minute),
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	task, wait, err := mgr.Next(context.Background())
 	require.NoError(t, err)
@@ -375,9 +377,8 @@ func TestNextReturnsWaitWhenBatchIsEmpty(t *testing.T) {
 }
 
 func TestNextWaitsWhenEnoughKnownTasksAreInFlight(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	for _, id := range []string{
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"bbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -394,7 +395,6 @@ func TestNextWaitsWhenEnoughKnownTasksAreInFlight(t *testing.T) {
 }
 
 func TestNextDoesNotTopUpWhenKnownTasksAtLowWater(t *testing.T) {
-	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	task2 := v1.Task_builder{Id: "bbbbbbbbbbbbbbbbbbbbbbbbbbb", Hello: &v1.Task_HelloTask{}}.Build()
 	task3 := v1.Task_builder{Id: "ccccccccccccccccccccccccccc", Hello: &v1.Task_HelloTask{}}.Build()
@@ -402,7 +402,7 @@ func TestNextDoesNotTopUpWhenKnownTasksAtLowWater(t *testing.T) {
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{task1, task2, task3},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err, "Next first fetch")
@@ -412,7 +412,6 @@ func TestNextDoesNotTopUpWhenKnownTasksAtLowWater(t *testing.T) {
 }
 
 func TestNextTopsUpQueuedTasksAfterNextPoll(t *testing.T) {
-	enableGetTasks(t)
 	task1 := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	task2 := v1.Task_builder{Id: "bbbbbbbbbbbbbbbbbbbbbbbbbbb", Hello: &v1.Task_HelloTask{}}.Build()
 	task3 := v1.Task_builder{Id: "ccccccccccccccccccccccccccc", Hello: &v1.Task_HelloTask{}}.Build()
@@ -420,7 +419,7 @@ func TestNextTopsUpQueuedTasksAfterNextPoll(t *testing.T) {
 	sc.getTasksResp = v1.BatonServiceGetTasksResponse_builder{
 		Tasks: []*v1.Task{task1, task2},
 	}.Build()
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.NoError(t, err, "Next first fetch")
@@ -433,9 +432,10 @@ func TestNextTopsUpQueuedTasksAfterNextPoll(t *testing.T) {
 }
 
 func TestProcessRemovesKnownTaskID(t *testing.T) {
+	disableGetTasks(t)
 	task := v1.Task_builder{Id: "aaaaaaaaaaaaaaaaaaaaaaaaaaa", Hello: &v1.Task_HelloTask{}}.Build()
 	sc := newFakeBatonServiceClient(nil)
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 	mgr.taskQueue.inFlight[task.GetId()] = struct{}{}
 
 	require.NoError(t, mgr.Process(context.Background(), task, &fakeConnectorClient{}))
@@ -444,10 +444,9 @@ func TestProcessRemovesKnownTaskID(t *testing.T) {
 }
 
 func TestNextReturnsGetTasksErrorWhenEnabled(t *testing.T) {
-	enableGetTasks(t)
 	sc := newFakeBatonServiceClient(nil)
 	sc.getTasksErr = status.Error(codes.Unimplemented, "not implemented")
-	mgr := newTestManager(sc)
+	mgr := newTestManager(t, sc)
 
 	_, _, err := mgr.Next(context.Background())
 	require.Equal(t, codes.Unimplemented, status.Code(err), "expected Unimplemented error, got %v", err)
