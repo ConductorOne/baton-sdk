@@ -6,12 +6,18 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/conductorone/baton-sdk/pkg/tasks"
+	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func TestDrainSignalStopsIdleRunner(t *testing.T) {
@@ -57,7 +63,7 @@ func TestDrainSignalFinishesOneShotTask(t *testing.T) {
 		runner := &connectorRunner{
 			cw:              noopClientWrapper{},
 			oneShot:         true,
-			tasks:           manager,
+			tasks:           nonDrainableManager{Manager: manager},
 			taskConcurrency: 1,
 		}
 		go func() {
@@ -66,7 +72,12 @@ func TestDrainSignalFinishesOneShotTask(t *testing.T) {
 			_, _ = os.Stdin.Read(make([]byte, 1))
 			manager.releaseAll()
 		}()
-		if err := runner.Run(context.Background()); err != nil {
+		logger := zap.New(zapcore.NewCore(
+			zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
+			zapcore.AddSync(os.Stdout),
+			zap.InfoLevel,
+		))
+		if err := runner.Run(ctxzap.ToContext(context.Background(), logger)); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -87,27 +98,69 @@ func TestDrainSignalFinishesOneShotTask(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	line, err := bufio.NewReader(stdout).ReadString('\n')
+	output := bufio.NewReader(stdout)
+	line, err := output.ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != "ready" {
 		t.Fatalf("child did not start its task: %q, %v", line, err)
 	}
 	if err := cmd.Process.Signal(syscall.SIGUSR1); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		t.Fatalf("one-shot task exited before it finished: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	for {
+		line, err = output.ReadString('\n')
+		if err != nil {
+			t.Fatalf("child did not acknowledge SIGUSR1: %q, %v", line, err)
+		}
+		if strings.Contains(line, "runner: drain requested") {
+			break
+		}
 	}
 	if _, err := stdin.Write([]byte{'\n'}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil {
+	if _, err := io.Copy(io.Discard, output); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
 		t.Fatalf("one-shot task did not finish after SIGUSR1: %v", err)
 	}
 }
+
+func TestOneShotDrainBeforeFirstTask(t *testing.T) {
+	manager := newBlockingTaskManager(1)
+	runner := &connectorRunner{
+		cw:              noopClientWrapper{},
+		oneShot:         true,
+		tasks:           nonDrainableManager{Manager: manager},
+		taskConcurrency: 1,
+	}
+	drain := make(chan struct{})
+	close(drain)
+	done := make(chan error, 1)
+	go func() { done <- runner.runWithDrain(context.Background(), drain) }()
+
+	select {
+	case <-manager.started:
+	case err := <-done:
+		t.Fatalf("one-shot command exited before running its task: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("one-shot command did not start its task")
+	}
+	manager.releaseAll()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("one-shot command did not finish after its task")
+	}
+	if calls := manager.nextCalls.Load(); calls != 1 {
+		t.Fatalf("one-shot task manager was polled %d times after drain", calls)
+	}
+}
+
+type nonDrainableManager struct{ tasks.Manager }
 
 type drainableIdleTaskManager struct{ *idleTaskManager }
 

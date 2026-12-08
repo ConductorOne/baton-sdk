@@ -262,18 +262,21 @@ func (c *connectorRunner) runWithDrain(ctx context.Context, drain <-chan struct{
 	errCount := 0
 	var stopForLoop atomic.Bool
 	draining := false
+	oneShotTaskStarted := false
 	var drainable tasks.DrainableManager
 	beginDrain := func() {
-		if drain == nil {
+		if drain == nil || (c.oneShot && !oneShotTaskStarted) {
 			return
 		}
 		select {
 		case <-drain:
 			drain = nil
 			draining = true
-			drainable, _ = c.tasks.(tasks.DrainableManager)
-			if drainable != nil {
-				drainable.BeginDrain()
+			if !c.oneShot {
+				drainable, _ = c.tasks.(tasks.DrainableManager)
+				if drainable != nil {
+					drainable.BeginDrain()
+				}
 			}
 		default:
 		}
@@ -291,10 +294,14 @@ func (c *connectorRunner) runWithDrain(ctx context.Context, drain <-chan struct{
 		if draining {
 			nextCheckAfter = 0
 		}
+		activeDrain := drain
+		if c.oneShot && !oneShotTaskStarted {
+			activeDrain = nil
+		}
 		select {
 		case <-ctx.Done():
 			return c.handleContextCancel(ctx)
-		case <-drain:
+		case <-activeDrain:
 			continue
 		case <-time.After(nextCheckAfter):
 			l.Debug("runner: claiming worker")
@@ -313,12 +320,15 @@ func (c *connectorRunner) runWithDrain(ctx context.Context, drain <-chan struct{
 
 			// Ask the manager for local or remote work. With batched task managers,
 			// the manager owns remote poll deadlines while it buffers local tasks.
-			polling := !draining
+			polling := !draining && !c.oneShot
 			nextCtx := ctx
 			if polling {
 				nextCtx = pollCtx
 			}
 			nextTask, nextCheckAfterFromManager, err := c.tasks.Next(nextCtx)
+			if c.oneShot && err == nil && nextTask != nil {
+				oneShotTaskStarted = true
+			}
 			beginDrain()
 			if err != nil {
 				if draining && polling && pollCtx.Err() != nil && ctx.Err() == nil &&
