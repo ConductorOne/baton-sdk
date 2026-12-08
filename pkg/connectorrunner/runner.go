@@ -143,12 +143,11 @@ func (c *connectorRunner) Run(ctx context.Context) error {
 	sigChan := make(chan os.Signal, 1)
 	signals := []os.Signal{os.Interrupt}
 	var drainRequested chan struct{}
-	if !c.oneShot {
-		if _, ok := c.tasks.(tasks.DrainableManager); ok {
-			if drain := drainSignal(); drain != nil {
-				signals = append(signals, drain)
-				drainRequested = make(chan struct{})
-			}
+	_, drainable := c.tasks.(tasks.DrainableManager)
+	if c.oneShot || drainable {
+		if drain := drainSignal(); drain != nil {
+			signals = append(signals, drain)
+			drainRequested = make(chan struct{})
 		}
 	}
 	signal.Notify(sigChan, signals...)
