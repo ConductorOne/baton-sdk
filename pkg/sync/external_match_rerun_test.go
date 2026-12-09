@@ -890,8 +890,7 @@ var externalMatchCutOneGrant = externalMatchCutMode{name: "one grant per call", 
 var errExternalMatchCut = errors.New("external match: injected cut")
 
 type externalMatchCutStore struct {
-	c1zstore.Store
-	c1zstore.PageLedgerStore
+	syncBackend
 	failAt          int
 	perGrantDeletes bool
 	ops             []string
@@ -901,7 +900,7 @@ func (s *externalMatchCutStore) PutLedgerFacts(ctx context.Context, facts map[st
 	if err := s.step("marker[" + facts[externalMatchProgressFact] + "]"); err != nil {
 		return err
 	}
-	return s.PageLedgerStore.PutLedgerFacts(ctx, facts)
+	return s.syncBackend.PutLedgerFacts(ctx, facts)
 }
 
 func externalMatchCutPrincipals(grants []*v2.Grant) string {
@@ -926,11 +925,11 @@ func (s *externalMatchCutStore) PutGrants(ctx context.Context, grants ...*v2.Gra
 			return err
 		}
 	}
-	return s.Store.PutGrants(ctx, grants...)
+	return s.syncBackend.PutGrants(ctx, grants...)
 }
 
 func (s *externalMatchCutStore) DeleteGrantsByRefs(ctx context.Context, grants ...*v2.Grant) error {
-	deleter := s.Store.(grantsByRefsBatchDeleter)
+	deleter := s.syncBackend
 	if !s.perGrantDeletes {
 		if err := s.step("delete[" + externalMatchCutPrincipals(grants) + "]"); err != nil {
 			return err
@@ -946,18 +945,6 @@ func (s *externalMatchCutStore) DeleteGrantsByRefs(ctx context.Context, grants .
 		}
 	}
 	return nil
-}
-
-func (s *externalMatchCutStore) DeleteGrantByRefs(ctx context.Context, grant *v2.Grant) error {
-	return s.Store.(grantByRefsDeleter).DeleteGrantByRefs(ctx, grant)
-}
-
-func (s *externalMatchCutStore) DeleteResourceRecord(ctx context.Context, resourceTypeID, resourceID string) error {
-	return s.Store.(resourceRecordDeleter).DeleteResourceRecord(ctx, resourceTypeID, resourceID)
-}
-
-func (s *externalMatchCutStore) DeleteEntitlementByRefs(ctx context.Context, ent *v2.Entitlement) error {
-	return s.Store.(entitlementRecordDeleter).DeleteEntitlementByRefs(ctx, ent)
 }
 
 func externalMatchCutSnapshot(t *testing.T, store c1zstore.Store) []string {
@@ -1062,8 +1049,7 @@ func externalMatchCutSweep(t *testing.T, sc externalMatchCutScenario, mode exter
 
 	arm := func(s *syncer, dst c1zstore.Store, failAt int) *externalMatchCutStore {
 		cut := &externalMatchCutStore{
-			Store:           dst,
-			PageLedgerStore: dst.(c1zstore.PageLedgerStore),
+			syncBackend:     dst.(syncBackend),
 			failAt:          failAt,
 			perGrantDeletes: mode.perGrantDeletes,
 		}
@@ -1410,9 +1396,8 @@ func cutExternalMatchAfterMarker(
 			prepare(s)
 		}
 		cut := &externalMatchCutStore{
-			Store:           dst,
-			PageLedgerStore: dst.(c1zstore.PageLedgerStore),
-			failAt:          failAt,
+			syncBackend: dst.(syncBackend),
+			failAt:      failAt,
 		}
 		s.setStore(cut)
 		require.ErrorIs(t, run(s), errExternalMatchCut)
