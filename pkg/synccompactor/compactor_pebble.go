@@ -236,6 +236,10 @@ func (c *Compactor) resolvePebbleMode(ctx context.Context) PebbleCompactorMode {
 	}
 	switch mode := PebbleCompactorMode(os.Getenv("BATON_EXPERIMENTAL_PEBBLE_COMPACTOR")); mode {
 	case PebbleCompactorModeOverlay, PebbleCompactorModeKWay, PebbleCompactorModeFold:
+		if mode == PebbleCompactorModeFold && c.replaceGrants {
+			l.Warn("pebble compactor: env forced fold, but WithReplaceGrants needs a rebuild; using overlay")
+			return PebbleCompactorModeOverlay
+		}
 		l.Info("pebble compactor: mode forced by env", zap.String("mode", string(mode)))
 		return mode
 	case PebbleCompactorModeAuto:
@@ -254,7 +258,7 @@ func (c *Compactor) resolvePebbleMode(ctx context.Context) PebbleCompactorMode {
 	mode := PebbleCompactorModeOverlay
 	// baseBytes > 0 keeps an unstat-able base (size 0) out of the fold
 	// path so the open fails later with the canonical error.
-	if baseBytes > 0 && baseBytes >= minBase && partialBytes*100 <= baseBytes*maxPct {
+	if baseBytes > 0 && baseBytes >= minBase && partialBytes*100 <= baseBytes*maxPct && !c.replaceGrants {
 		mode = PebbleCompactorModeFold
 	}
 	var deadBytes, liveBytes int64
@@ -1107,6 +1111,18 @@ func (c *Compactor) compactPebble(ctx context.Context, newSyncId string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("compactPebble: merge: %w", err)
+	}
+
+	if c.replaceGrants {
+		replaced, replaceErr := c.applyReplaceGrants(ctx, destEng)
+		if replaceErr != nil {
+			return fmt.Errorf("compactPebble: replace grants: %w", replaceErr)
+		}
+		if replaced > 0 {
+			// The merge's accumulated stats still count the deleted grants.
+			statsRec = nil
+			c.replacedGrants = true
+		}
 	}
 
 	// K-way and overlay materialize into a fresh store. They must not publish

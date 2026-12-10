@@ -994,6 +994,109 @@ func (r *Records) DeleteGrantsByIdentityRefs(ctx context.Context, records ...*v3
 	return r.deleteGrantsByIdentities(ctx, grantDeleteBatchChunk, ids)
 }
 
+// ForEachGrantKeyForEntitlementResource calls visit with each primary grant key
+// whose entitlement belongs to (resourceTypeID, resourceID). key aliases the
+// iterator buffer and is valid only for the duration of visit.
+func (r *Records) ForEachGrantKeyForEntitlementResource(ctx context.Context, resourceTypeID, resourceID string, visit func(key []byte) error) error {
+	if r.e.db == nil {
+		return ErrEngineClosing
+	}
+	prefix := encodeGrantPrimaryEntitlementResourcePrefix(resourceTypeID, resourceID)
+	iter, err := r.e.db.NewIter(&pebble.IterOptions{
+		LowerBound: prefix,
+		UpperBound: upperBoundOf(prefix),
+	})
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	for iter.First(); iter.Valid(); iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := visit(iter.Key()); err != nil {
+			return err
+		}
+	}
+	return iter.Error()
+}
+
+// DeleteGrantsForEntitlementResourceMissingFrom deletes every grant whose
+// entitlement belongs to (resourceTypeID, resourceID) and whose primary key is
+// absent from both src and keepKeys, returning how many it deleted. Grant
+// primary keys carry no sync id, so a key in r is the same bytes as the same
+// grant's key in src.
+//
+// Rows present in src or in keepKeys are left untouched, including their stored
+// value. Deletes commit in grantDeleteBatchChunk-sized batches while the scan
+// runs; the iterator's snapshot isolates the scan from those commits.
+func (r *Records) DeleteGrantsForEntitlementResourceMissingFrom(
+	ctx context.Context,
+	src *Engine,
+	resourceTypeID, resourceID string,
+	keepKeys map[string]struct{},
+) (int64, error) {
+	if src == nil || src.db == nil || r.e.db == nil {
+		return 0, ErrEngineClosing
+	}
+	prefix := encodeGrantPrimaryEntitlementResourcePrefix(resourceTypeID, resourceID)
+	iter, err := r.e.db.NewIter(&pebble.IterOptions{
+		LowerBound: prefix,
+		UpperBound: upperBoundOf(prefix),
+	})
+	if err != nil {
+		return 0, err
+	}
+	defer iter.Close()
+
+	var deleted int64
+	pending := make([]grantIdentity, 0, grantDeleteBatchChunk)
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		if err := r.deleteGrantsByIdentities(ctx, grantDeleteBatchChunk, pending); err != nil {
+			return err
+		}
+		deleted += int64(len(pending))
+		pending = pending[:0]
+		return nil
+	}
+	for iter.First(); iter.Valid(); iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return deleted, err
+		}
+		key := iter.Key()
+		if len(keepKeys) > 0 {
+			if _, keep := keepKeys[string(key)]; keep {
+				continue
+			}
+		}
+		_, closer, err := src.db.Get(key)
+		if err == nil {
+			closer.Close()
+			continue
+		}
+		if !errors.Is(err, pebble.ErrNotFound) {
+			return deleted, err
+		}
+		id, ok := decodeGrantIdentityKey(key)
+		if !ok {
+			return deleted, fmt.Errorf("delete grants missing from source: malformed grant key %x", key)
+		}
+		pending = append(pending, id)
+		if len(pending) == grantDeleteBatchChunk {
+			if err := flush(); err != nil {
+				return deleted, err
+			}
+		}
+	}
+	if err := iter.Error(); err != nil {
+		return deleted, err
+	}
+	return deleted, flush()
+}
+
 // deleteGrantsByIdentities commits ids in chunk-sized RecordBatches under a
 // single write-lock acquisition. chunk is a parameter so tests can drive the
 // boundary without a grantDeleteBatchChunk-sized fixture.
