@@ -93,7 +93,10 @@ service ResourceGetterService {
 }
 
 service ResourceManagerService {
-  rpc CreateResource(CreateResourceRequest) returns (CreateResourceResponse);
+  // Deprecated. Use a custom action with type ACTION_TYPE_RESOURCE_CREATE.
+  rpc CreateResource(CreateResourceRequest) returns (CreateResourceResponse) {
+    option deprecated = true;
+  }
   rpc DeleteResource(DeleteResourceRequest) returns (DeleteResourceResponse);
 }
 
