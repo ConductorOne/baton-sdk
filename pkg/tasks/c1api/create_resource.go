@@ -42,6 +42,7 @@ func (g *createResourceTaskHandler) HandleTask(ctx context.Context) error {
 	}
 
 	cc := g.helpers.ConnectorClient()
+	//nolint:staticcheck // CreateResource is deprecated.
 	resp, err := cc.CreateResource(ctx, v2.CreateResourceRequest_builder{
 		Resource: t.GetResource(),
 	}.Build())

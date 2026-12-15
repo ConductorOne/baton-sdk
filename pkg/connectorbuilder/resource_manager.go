@@ -35,13 +35,12 @@ type ResourceManagerV2Limited interface {
 }
 
 // ResourceManagerV2 extends ResourceSyncer to add capabilities for creating resources.
-//
-// This is the recommended interface for implementing resource creation operations in new connectors.
 type ResourceManagerV2 interface {
 	ResourceSyncerV2
 	ResourceManagerV2Limited
 }
 
+// Deprecated: Use custom actions with type ACTION_TYPE_RESOURCE_CREATE.
 type ResourceCreator interface {
 	Create(ctx context.Context, resource *v2.Resource) (*v2.Resource, annotations.Annotations, error)
 }

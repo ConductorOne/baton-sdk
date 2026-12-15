@@ -327,6 +327,8 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ResourceManagerServiceClient interface {
+	// Deprecated: Do not use.
+	// Deprecated. Use a custom action with type ACTION_TYPE_RESOURCE_CREATE.
 	CreateResource(ctx context.Context, in *CreateResourceRequest, opts ...grpc.CallOption) (*CreateResourceResponse, error)
 	DeleteResource(ctx context.Context, in *DeleteResourceRequest, opts ...grpc.CallOption) (*DeleteResourceResponse, error)
 }
@@ -339,6 +341,7 @@ func NewResourceManagerServiceClient(cc grpc.ClientConnInterface) ResourceManage
 	return &resourceManagerServiceClient{cc}
 }
 
+// Deprecated: Do not use.
 func (c *resourceManagerServiceClient) CreateResource(ctx context.Context, in *CreateResourceRequest, opts ...grpc.CallOption) (*CreateResourceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateResourceResponse)
@@ -363,6 +366,8 @@ func (c *resourceManagerServiceClient) DeleteResource(ctx context.Context, in *D
 // All implementations should embed UnimplementedResourceManagerServiceServer
 // for forward compatibility.
 type ResourceManagerServiceServer interface {
+	// Deprecated: Do not use.
+	// Deprecated. Use a custom action with type ACTION_TYPE_RESOURCE_CREATE.
 	CreateResource(context.Context, *CreateResourceRequest) (*CreateResourceResponse, error)
 	DeleteResource(context.Context, *DeleteResourceRequest) (*DeleteResourceResponse, error)
 }
