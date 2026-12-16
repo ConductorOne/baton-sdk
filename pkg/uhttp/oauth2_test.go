@@ -192,9 +192,9 @@ func TestClassifyOAuth2TokenError(t *testing.T) {
 			wantMsg:  "400 Bad Request: missing assertion",
 		},
 		{
-			// jwt.Config's token source builds this shape whenever the
-			// response itself could not be read, so Response is nil while
-			// the body it did read is not.
+			// Synthetic: x/oauth2 sets Response on every RetrieveError it
+			// builds. This row pins that the body description is read
+			// without touching Response.
 			name: "no response at all still yields the body description",
 			err: &url.Error{Op: "Post", URL: "https://example.com/oauth/token", Err: &oauth2.RetrieveError{
 				Body: []byte(`{"error_description":"no response"}`),
