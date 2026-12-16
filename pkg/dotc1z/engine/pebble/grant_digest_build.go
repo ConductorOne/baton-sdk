@@ -140,20 +140,20 @@ func (d *Digests) clearGrantDigestBuildPending() error {
 }
 
 // grantDigestFold streams the merge's (index key, content hash) rows
-// into digest nodes. Rows arrive in (partition, bucket hash) order, so
-// each partition is a contiguous run and its buckets are touched in
-// ascending order; the fold keeps a max-width (2^16) scratch — ~1.5MiB
-// of counts+xors, reused across all partitions — plus the list of
-// touched buckets, so per-partition close and reset are O(touched),
-// never O(2^16).
+// into digest nodes. Rows arrive in whole-key order, which is
+// (partition, bucket hash) order: each partition is a contiguous run,
+// and within it all rows of one max-width bucket are contiguous and
+// buckets ascend. The fold keeps one entry per max-width bucket of the
+// open partition in buckets, reused across partitions, so its memory is
+// O(distinct max-width buckets in the largest partition), at most
+// 2^digestMaxWidthBits entries. add rejects a row whose bucket is below
+// the previous row's in the same partition.
 type grantDigestFold struct {
 	e          *Engine
 	opts       *pebble.WriteOptions
 	flushBytes int // digestNodeBatchFlushBytes, or the engine's test override
 
-	counts  []int64            // 1<<digestMaxWidthBits, index = max-width bucket
-	xors    [][hashLen]byte    // 1<<digestMaxWidthBits
-	touched []digestHashPrefix // ascending within the open partition
+	buckets []grantDigestFoldBucket // ascending by prefix within the open partition
 
 	partition     []byte // copy of the open partition's bytes
 	havePartition bool
@@ -175,6 +175,14 @@ type grantDigestFold struct {
 	nodes      int64
 }
 
+// grantDigestFoldBucket accumulates one max-width bucket of the open
+// partition.
+type grantDigestFoldBucket struct {
+	prefix digestHashPrefix
+	count  int64
+	xor    [hashLen]byte
+}
+
 func newGrantDigestFold(e *Engine) (*grantDigestFold, error) {
 	opts := recordWriteOpts
 	flushBytes := digestNodeBatchFlushBytes
@@ -185,8 +193,6 @@ func newGrantDigestFold(e *Engine) (*grantDigestFold, error) {
 		e:          e,
 		opts:       opts,
 		flushBytes: flushBytes,
-		counts:     make([]int64, 1<<digestMaxWidthBits),
-		xors:       make([][hashLen]byte, 1<<digestMaxWidthBits),
 		batch:      e.db.NewDigestBatch(),
 	}
 	// The build only Sets nodes: clear every prior digest first so a
@@ -215,11 +221,17 @@ func (f *grantDigestFold) add(partitionBytes []byte, bucket digestHashPrefix, co
 		f.partition = append(f.partition[:0], partitionBytes...)
 		f.havePartition = true
 	}
-	if f.counts[bucket] == 0 {
-		f.touched = append(f.touched, bucket)
+	n := len(f.buckets)
+	switch {
+	case n == 0 || f.buckets[n-1].prefix < bucket:
+		f.buckets = append(f.buckets, grantDigestFoldBucket{prefix: bucket})
+		n++
+	case f.buckets[n-1].prefix > bucket:
+		return fmt.Errorf("grant digest fold: bucket %#x follows bucket %#x in one partition; rows are out of bucket order", bucket, f.buckets[n-1].prefix)
 	}
-	f.counts[bucket]++
-	xorInto(f.xors[bucket][:], contentHash)
+	last := &f.buckets[n-1]
+	last.count++
+	xorInto(last.xor[:], contentHash)
 	xorInto(f.rootXor[:], contentHash)
 	f.total++
 	xorInto(f.globalXor[:], contentHash)
@@ -241,17 +253,16 @@ func (f *grantDigestFold) closePartition() error {
 	}
 	f.nodes++
 	if width > 0 {
-		// Fold the touched max-width buckets (ascending) down to the
-		// chosen width: consecutive buckets sharing the top `width`
-		// bits merge into one leaf. Exact by XOR split-independence.
-		for i := 0; i < len(f.touched); {
-			leaf := f.touched[i].leafPrefix(width)
+		// Fold the max-width buckets (ascending) down to the chosen
+		// width: consecutive buckets sharing the top `width` bits merge
+		// into one leaf. Exact by XOR split-independence.
+		for i := 0; i < len(f.buckets); {
+			leaf := f.buckets[i].prefix.leafPrefix(width)
 			var digest [hashLen]byte
 			var count int64
-			for i < len(f.touched) && f.touched[i].leafPrefix(width) == leaf {
-				b := f.touched[i]
-				xorInto(digest[:], f.xors[b][:])
-				count += f.counts[b]
+			for i < len(f.buckets) && f.buckets[i].prefix.leafPrefix(width) == leaf {
+				xorInto(digest[:], f.buckets[i].xor[:])
+				count += f.buckets[i].count
 				i++
 			}
 			var prefix [digestLeafPrefixLen]byte
@@ -263,13 +274,7 @@ func (f *grantDigestFold) closePartition() error {
 			f.nodes++
 		}
 	}
-	// O(touched) reset — the scratch arrays are shared across every
-	// partition of the build.
-	for _, b := range f.touched {
-		f.counts[b] = 0
-		f.xors[b] = [hashLen]byte{}
-	}
-	f.touched = f.touched[:0]
+	f.buckets = f.buckets[:0]
 	f.rootXor = [hashLen]byte{}
 	f.total = 0
 	f.havePartition = false
