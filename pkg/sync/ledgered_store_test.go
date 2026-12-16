@@ -60,14 +60,119 @@ func withLedgerCaps(t testing.TB, double, ledgerSource c1zstore.Store) c1zstore.
 }
 
 // withTripwireLedgerCaps wraps double so it type-asserts as a Pebble store
-// with a page ledger, while every ledger or write-hook call panics through
-// the nil embedded interfaces. For doubles whose assertion is that the path
-// under test touches nothing else in the store.
+// with a page ledger, while every ledger or write-hook call panics with the
+// method name. For doubles whose assertion is that the path under test
+// touches nothing else in the store.
 func withTripwireLedgerCaps(double c1zstore.Store) c1zstore.Store {
 	return promoteLedgeredDeletes(&ledgeredStore{
-		Store: double,
-		meta:  connectorstore.StoreMetadata{Engine: string(c1zstore.EnginePebble)},
+		Store:           double,
+		PageLedgerStore: tripwireLedger{},
+		writeHookSetter: tripwireLedger{},
+		meta:            connectorstore.StoreMetadata{Engine: string(c1zstore.EnginePebble)},
 	}, double)
+}
+
+// tripwireLedger panics with the method name on every call. A nil embedded
+// interface would panic too, but through a hardware fault, which Go 1.27.5
+// turns into a fatal error on Windows AMX hosts (golang/go#82978).
+type tripwireLedger struct{}
+
+func (tripwireLedger) SetWriteHook(c1zstore.WriteHook) {
+	panic("ledger tripwire: SetWriteHook")
+}
+
+func (tripwireLedger) State(context.Context) (c1zstore.LedgerState, error) {
+	panic("ledger tripwire: State")
+}
+
+func (tripwireLedger) BeginCollecting(context.Context, []c1zstore.LedgerWork, map[string]string) error {
+	panic("ledger tripwire: BeginCollecting")
+}
+
+func (tripwireLedger) BeginFromToken(
+	context.Context, string, string, map[string]string, c1zstore.LedgerCounters, []c1zstore.LedgerWork, c1zstore.LedgerQueuePhase,
+) (string, error) {
+	panic("ledger tripwire: BeginFromToken")
+}
+
+func (tripwireLedger) BeginExpanding(context.Context) error {
+	panic("ledger tripwire: BeginExpanding")
+}
+
+func (tripwireLedger) Seal(context.Context, c1zstore.SyncStats) error {
+	panic("ledger tripwire: Seal")
+}
+
+func (tripwireLedger) BeginPass(context.Context, []c1zstore.LedgerWork, []string) error {
+	panic("ledger tripwire: BeginPass")
+}
+
+func (tripwireLedger) PendingWork(context.Context, uint64, int) ([]c1zstore.LedgerWork, c1zstore.LedgerQueuePhase, error) {
+	panic("ledger tripwire: PendingWork")
+}
+
+func (tripwireLedger) PendingWorkAfter(context.Context, uint64, int) ([]c1zstore.LedgerWork, c1zstore.LedgerQueuePhase, error) {
+	panic("ledger tripwire: PendingWorkAfter")
+}
+
+func (tripwireLedger) HasScheduledWork(context.Context, string) (bool, error) {
+	panic("ledger tripwire: HasScheduledWork")
+}
+
+func (tripwireLedger) BeginPage() c1zstore.PageWriter {
+	panic("ledger tripwire: BeginPage")
+}
+
+func (tripwireLedger) CompletePendingWork(context.Context, c1zstore.LedgerWork, string, c1zstore.LedgerCounters) error {
+	panic("ledger tripwire: CompletePendingWork")
+}
+
+func (tripwireLedger) GetLedgerRow(context.Context, c1zstore.LedgerActionIdentity) (*c1zstore.LedgerRow, bool, error) {
+	panic("ledger tripwire: GetLedgerRow")
+}
+
+func (tripwireLedger) LedgerFacts(context.Context) (map[string]string, error) {
+	panic("ledger tripwire: LedgerFacts")
+}
+
+func (tripwireLedger) LedgerCounters(context.Context) (c1zstore.LedgerCounters, error) {
+	panic("ledger tripwire: LedgerCounters")
+}
+
+func (tripwireLedger) FoldLedgerCounters(context.Context, string) error {
+	panic("ledger tripwire: FoldLedgerCounters")
+}
+
+func (tripwireLedger) PutCounterBucket(context.Context, string, uint32, c1zstore.LedgerCounters) error {
+	panic("ledger tripwire: PutCounterBucket")
+}
+
+func (tripwireLedger) PutLedgerFacts(context.Context, map[string]string) error {
+	panic("ledger tripwire: PutLedgerFacts")
+}
+
+func (tripwireLedger) ArchiveLedgerReport(context.Context) ([]byte, error) {
+	panic("ledger tripwire: ArchiveLedgerReport")
+}
+
+func (tripwireLedger) GetArchivedLedgerReport(context.Context) ([]byte, error) {
+	panic("ledger tripwire: GetArchivedLedgerReport")
+}
+
+func (tripwireLedger) SetRetainLedgerTokens(bool) {
+	panic("ledger tripwire: SetRetainLedgerTokens")
+}
+
+func (tripwireLedger) DropLedger(context.Context) error {
+	panic("ledger tripwire: DropLedger")
+}
+
+func (tripwireLedger) LedgerFrontier(context.Context) (*c1zstore.LedgerFrontier, bool, error) {
+	panic("ledger tripwire: LedgerFrontier")
+}
+
+func (tripwireLedger) BoundSyncUnstarted(context.Context) (bool, error) {
+	panic("ledger tripwire: BoundSyncUnstarted")
 }
 
 func promoteLedgeredDeletes(base *ledgeredStore, double c1zstore.Store) c1zstore.Store {

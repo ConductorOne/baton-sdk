@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -78,6 +79,7 @@ func TestClassifyOAuth2TokenError(t *testing.T) {
 		err      error
 		wantCode codes.Code
 		wantMsg  string
+		winSkip  string
 		// wantUnchanged marks the cases with nothing actionable in them,
 		// which must come back as they went in rather than wearing a
 		// codes.Unknown status they did not have before.
@@ -199,6 +201,7 @@ func TestClassifyOAuth2TokenError(t *testing.T) {
 			}},
 			wantCode: codes.Unknown,
 			wantMsg:  "no response",
+			winSkip:  nilResponseWindowsSkip,
 		},
 		{
 			name: "unparseable form body falls back to the status",
@@ -290,6 +293,9 @@ func TestClassifyOAuth2TokenError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.winSkip != "" && runtime.GOOS == "windows" {
+				t.Skip(tt.winSkip)
+			}
 			got := ClassifyOAuth2TokenError(tt.err)
 			require.Equal(t, tt.wantCode, status.Code(got), "got %v", got)
 			require.ErrorIs(t, got, tt.err, "classification must preserve the original error for errors.Is/As")
