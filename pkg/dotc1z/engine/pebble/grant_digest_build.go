@@ -151,9 +151,9 @@ type grantDigestFold struct {
 	opts       *pebble.WriteOptions
 	flushBytes int // digestNodeBatchFlushBytes, or the engine's test override
 
-	counts  []int64         // 1<<digestMaxWidthBits, index = max-width bucket
-	xors    [][hashLen]byte // 1<<digestMaxWidthBits
-	touched []uint16        // ascending within the open partition
+	counts  []int64            // 1<<digestMaxWidthBits, index = max-width bucket
+	xors    [][hashLen]byte    // 1<<digestMaxWidthBits
+	touched []digestHashPrefix // ascending within the open partition
 
 	partition     []byte // copy of the open partition's bytes
 	havePartition bool
@@ -204,7 +204,7 @@ func newGrantDigestFold(e *Engine) (*grantDigestFold, error) {
 // region of the index key (borrowed; copied on partition change),
 // bucket is the max-width bucket from the key's raw hash region, and
 // contentHash is the row's value.
-func (f *grantDigestFold) add(partitionBytes []byte, bucket uint16, contentHash []byte) error {
+func (f *grantDigestFold) add(partitionBytes []byte, bucket digestHashPrefix, contentHash []byte) error {
 	if len(contentHash) != hashLen {
 		return fmt.Errorf("grant digest fold: content hash is %d bytes, want %d", len(contentHash), hashLen)
 	}
@@ -244,19 +244,18 @@ func (f *grantDigestFold) closePartition() error {
 		// Fold the touched max-width buckets (ascending) down to the
 		// chosen width: consecutive buckets sharing the top `width`
 		// bits merge into one leaf. Exact by XOR split-independence.
-		shift := digestMaxWidthBits - width
 		for i := 0; i < len(f.touched); {
-			leafIdx := f.touched[i] >> shift
+			leaf := f.touched[i].leafPrefix(width)
 			var digest [hashLen]byte
 			var count int64
-			for i < len(f.touched) && f.touched[i]>>shift == leafIdx {
+			for i < len(f.touched) && f.touched[i].leafPrefix(width) == leaf {
 				b := f.touched[i]
 				xorInto(digest[:], f.xors[b][:])
 				count += f.counts[b]
 				i++
 			}
 			var prefix [digestLeafPrefixLen]byte
-			binary.BigEndian.PutUint16(prefix[:], leafIdx<<shift)
+			leaf.put(&prefix)
 			leafKey := encodeDigestNodeKey(grantDigestSpec.indexID, partition, digestLevelLeaf, prefix[:])
 			if err := f.batch.Set(leafKey, packDigestLeaf(count, digest[:])); err != nil {
 				return err
@@ -333,7 +332,7 @@ func (f *grantDigestFold) abort() {
 // bucket hash at [sepEnd+1, sepEnd+1+digestBucketHashLen). Counts the
 // four partition separators from the LEFT so the walk never crosses
 // the raw hash region (whose bytes may be 0x00).
-func splitGrantHashIndexKey(key []byte) ([]byte, uint16, bool) {
+func splitGrantHashIndexKey(key []byte) ([]byte, digestHashPrefix, bool) {
 	if len(key) < grantHashIndexKeyPrefixLen ||
 		key[0] != versionV3 || key[1] != typeIndex ||
 		key[2] != idxGrantByEntitlementPrincipalHash || key[3] != 0 {
@@ -350,7 +349,7 @@ func splitGrantHashIndexKey(key []byte) ([]byte, uint16, bool) {
 	if len(key) < off+digestBucketHashLen {
 		return nil, 0, false
 	}
-	return key[grantHashIndexKeyPrefixLen : off-1], binary.BigEndian.Uint16(key[off : off+digestBucketHashLen]), true
+	return key[grantHashIndexKeyPrefixLen : off-1], readDigestHashPrefix(key[off:]), true
 }
 
 // mergeGrantHashChunksToSST heap-merges the hash-index sorter's chunk
