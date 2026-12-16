@@ -1,6 +1,33 @@
 name: ci
 on: pull_request
 jobs:
+  release-workflow-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Checkout release validation
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ConductorOne/github-workflows
+          ref: bf27a23b7db9b254ad6ded53aebf69c814d55e94 # v4
+          path: _fleet
+          persist-credentials: false
+      - name: Install workflow test tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-workflow-tests"
+          "$RUNNER_TEMP/release-workflow-tests/bin/python" -m pip install yq==3.4.3
+      - name: Test release workflows
+        env:
+          FLEET_WORKFLOWS_DIR: ${{ github.workspace }}/_fleet
+        run: |
+          export PATH="$RUNNER_TEMP/release-workflow-tests/bin:$PATH"
+          python scripts/release_workflows_test.py -v
   go-lint:
     runs-on: ubuntu-latest
     steps:

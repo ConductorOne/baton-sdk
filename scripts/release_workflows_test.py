@@ -14,9 +14,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def yaml_document(path):
+    return json.loads(subprocess.check_output(["yq", ".", str(path)], text=True))
+
+
 def workflow(name):
-    return json.loads(subprocess.check_output(
-        ["yq", ".", str(ROOT / ".github/workflows" / name)], text=True))
+    return yaml_document(ROOT / ".github/workflows" / name)
 
 
 def step(document, name, job):
@@ -37,6 +40,7 @@ class ReleaseWorkflowsTests(unittest.TestCase):
     def setUpClass(cls):
         cls.release = workflow("release.yaml")
         cls.update = workflow("update-hardcoded-version.yaml")
+        cls.goreleaser = yaml_document(ROOT / ".goreleaser.yaml")
 
     def test_fleet_tag_matrix(self):
         fleet = Path(os.environ["FLEET_WORKFLOWS_DIR"]).resolve()
@@ -57,7 +61,9 @@ class ReleaseWorkflowsTests(unittest.TestCase):
         for deleted in ("true", "", "false"):
             self.assertEqual(run(command, ROOT, DELETED=deleted).returncode == 0, deleted == "false")
 
-    def assert_workflow_contract(self, release, update):
+    def assert_workflow_contract(self, release, update, goreleaser):
+        self.assertEqual(goreleaser["release"]["prerelease"], "auto")
+        self.assertEqual(goreleaser["brews"][0]["skip_upload"], "auto")
         self.assertEqual(release["on"], {"push": {"tags": ["v*"]}})
         self.assertEqual(release["permissions"], {"contents": "read"})
         self.assertEqual(release["jobs"]["release"]["needs"], "validate-tag")
@@ -101,9 +107,11 @@ class ReleaseWorkflowsTests(unittest.TestCase):
                         self.assertRegex(item["uses"], r"@[0-9a-f]{40}$")
 
     def test_workflow_contract(self):
-        self.assert_workflow_contract(self.release, self.update)
-        for mutation in ("job dependency", "checkout token", "tag binding", "prerelease", "permissions"):
-            release, update = copy.deepcopy(self.release), copy.deepcopy(self.update)
+        self.assert_workflow_contract(self.release, self.update, self.goreleaser)
+        for mutation in ("job dependency", "checkout token", "tag binding", "prerelease", "permissions",
+                         "release prerelease", "formula prerelease"):
+            release, update, goreleaser = (copy.deepcopy(document)
+                                          for document in (self.release, self.update, self.goreleaser))
             if mutation == "job dependency":
                 release["jobs"]["release"]["needs"] = "other"
             elif mutation == "checkout token":
@@ -112,10 +120,14 @@ class ReleaseWorkflowsTests(unittest.TestCase):
                 del step(release, "Run GoReleaser", "release")["env"]["GORELEASER_CURRENT_TAG"]
             elif mutation == "prerelease":
                 update["jobs"]["update-sdk-version"]["if"] = "true"
+            elif mutation == "release prerelease":
+                del goreleaser["release"]["prerelease"]
+            elif mutation == "formula prerelease":
+                del goreleaser["brews"][0]["skip_upload"]
             else:
                 release["permissions"]["contents"] = "write"
             with self.subTest(mutation=mutation), self.assertRaises((AssertionError, KeyError)):
-                self.assert_workflow_contract(release, update)
+                self.assert_workflow_contract(release, update, goreleaser)
 
     def test_checkout_commit_and_annotated_tag(self):
         command = step(self.release, "Verify release checkout", "release")["run"]
