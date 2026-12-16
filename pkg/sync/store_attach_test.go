@@ -82,6 +82,8 @@ func TestWithTripwireLedgerCapsPanicsOnTouch(t *testing.T) {
 
 	setter, ok := wrapped.(writeHookSetter)
 	require.True(t, ok)
-	require.Panics(t, func() { setter.SetWriteHook(nil) })
-	require.Panics(t, func() { _, _ = wrapped.(c1zstore.PageLedgerStore).LedgerFacts(t.Context()) })
+	require.PanicsWithValue(t, "ledger tripwire: SetWriteHook", func() { setter.SetWriteHook(nil) })
+	require.PanicsWithValue(t, "ledger tripwire: LedgerFacts", func() {
+		_, _ = wrapped.(c1zstore.PageLedgerStore).LedgerFacts(t.Context())
+	})
 }

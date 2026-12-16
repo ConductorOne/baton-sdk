@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ import (
 	"github.com/conductorone/baton-sdk/pkg/retry"
 )
 
+const nilResponseWindowsSkip = "golang/go#82978: the recovered nil dereference in oauth2.RetrieveError.Error is fatal on Go 1.27.5 Windows AMX hosts; " +
+	"drop once the toolchain carries the stack-reserve fix"
+
 // wrapAsTokenRequestError mirrors the *url.Error wrapping http.Client.Do
 // actually produces in production, not a bare *oauth2.RetrieveError.
 func wrapAsTokenRequestError(retrieveErr *oauth2.RetrieveError) error {
@@ -32,6 +36,7 @@ func TestWrapTransientNetworkError(t *testing.T) {
 		err      error
 		wantCode codes.Code
 		wantMsg  string
+		winSkip  string
 	}{
 		{
 			name:     "unexpected EOF",
@@ -277,6 +282,7 @@ func TestWrapTransientNetworkError(t *testing.T) {
 			}),
 			wantCode: codes.Unknown,
 			wantMsg:  "oauth2 token request failed",
+			winSkip:  nilResponseWindowsSkip,
 		},
 		{
 			name: "oauth2 transient status wins over a recognized error param",
@@ -326,6 +332,9 @@ func TestWrapTransientNetworkError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.winSkip != "" && runtime.GOOS == "windows" {
+				t.Skip(tt.winSkip)
+			}
 			got := classifyTransportFailure(tt.err, "")
 			st, ok := status.FromError(got)
 			require.True(t, ok, "got %v", got)
@@ -357,6 +366,9 @@ func TestWrapTransientNetworkError_OAuthTransientAttachesRateLimitDetails(t *tes
 }
 
 func TestWrapTransientNetworkError_OAuthNilResponseDoesNotPanicOnFormat(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(nilResponseWindowsSkip)
+	}
 	got := classifyTransportFailure(wrapAsTokenRequestError(&oauth2.RetrieveError{}), "")
 
 	require.NotPanics(t, func() {
