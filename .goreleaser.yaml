@@ -23,7 +23,7 @@ builds:
       - amd64
     hooks:
       post:
-        - gon .gon-amd64.json
+        - "{{ if not .IsSnapshot }}gon .gon-amd64.json{{ end }}"
   - binary: "baton"
     env:
       - CGO_ENABLED=0
@@ -35,7 +35,7 @@ builds:
       - arm64
     hooks:
       post:
-        - gon .gon-arm64.json
+        - "{{ if not .IsSnapshot }}gon .gon-arm64.json{{ end }}"
   - binary: "baton"
     env:
       - CGO_ENABLED=0
@@ -72,6 +72,7 @@ archives:
     files:
       - none*
 release:
+  prerelease: auto
   ids:
     - linux-archive
     - darwin-archive
@@ -85,30 +86,9 @@ checksum:
     - linux-archive
     - darwin-archive
     - windows-archive
-sboms:
-  - artifacts: archive
-signs:
-  - id: cosign-archives
-    output: true
-    cmd: cosign
-    artifacts: archive
-    ids:
-      - linux-archive
-      - darwin-archive
-      - windows-archive
-    certificate: "{{ .Env.artifact }}.cert"
-    args:
-      - "sign-blob"
-      - "--yes"
-      - "--output-signature={{ .Env.signature }}"
-      - "--output-certificate={{ .Env.certificate }}"
-      - "{{ .Env.artifact }}"
-    env:
-      - COSIGN_EXPERIMENTAL=1
-  # Note: checksums signing moved to record-connector-registry job
-  # to allow merging with Windows hashes first
 brews:
-  - repository:
+  - skip_upload: auto
+    repository:
       owner: conductorone
       name: homebrew-baton
     directory: Formula

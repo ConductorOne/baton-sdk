@@ -1,36 +1,103 @@
 name: Update hard-coded SDK version
 on:
   release:
-    types: [published, unpublished, created, edited, deleted, released]
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-sdk-version
+  cancel-in-progress: false
 
 jobs:
   update-sdk-version:
+    if: github.event.release.prerelease == false
     runs-on: ubuntu-latest
-
     steps:
-      - name: Mint baton-ci app token
-        id: ci-token
-        uses: actions/create-github-app-token@v2
+      - name: Validate final release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?", tag):
+              sys.exit("Expected a final version tag")
+          PY
+          encoded_tag=$(jq -rn --arg tag "$TAG" '$tag | @uri')
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$encoded_tag" --jq .sha)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          comparison=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$commit")
+          jq -e -s 'length == 1 and (.[0] | type == "object" and
+            (.ahead_by | type == "number") and .ahead_by == 0 and
+            (.status == "behind" or .status == "identical"))' <<< "$comparison" > /dev/null
+
+      - name: Checkout main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          app-id: ${{ vars.BATON_CI_CLIENT_ID }}
+          ref: main
+          persist-credentials: false
+
+      - name: Prepare SDK version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import sys
+          tag = os.environ["TAG"]
+          version = r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?"
+          incoming = re.fullmatch(version, tag)
+          if incoming is None:
+              sys.exit("Expected a final version tag")
+          path = Path("pkg/sdk/version.go")
+          current = re.fullmatch(r'package sdk\n\nconst Version = "(' + version + r')"\n', path.read_text())
+          if current is None:
+              sys.exit("Unexpected SDK version file")
+          old = re.fullmatch(version, current[1])
+          if tuple(map(int, incoming.group(1, 2, 3))) <= tuple(map(int, old.group(1, 2, 3))):
+              print("SDK version is already at or beyond this release")
+              sys.exit(0)
+          path.write_text(f'package sdk\n\nconst Version = "{tag}"\n')
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("changed=true\n")
+          PY
+
+      - name: Mint baton-ci app token
+        if: steps.version.outputs.changed == 'true'
+        id: ci-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.BATON_CI_CLIENT_ID }}
           private-key: ${{ secrets.BATON_CI_SECRET_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          repositories: baton-sdk
+          permission-contents: write
 
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          token: ${{ steps.ci-token.outputs.token }}
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Update hard-coded SDK version
-        run: make pkg/sdk/version.go
-
-      - name: Commit changes
-        uses: EndBug/add-and-commit@v9
-        with:
-          new_branch: main
-          default_author: github_actions
-          message: "Update SDK version to ${{ github.ref_name }}"
-          add: "pkg/sdk/version.go"
+      - name: Commit SDK version
+        if: steps.version.outputs.changed == 'true'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ steps.ci-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'baton-ci[bot]'
+          git config user.email '280037189+baton-ci[bot]@users.noreply.github.com'
+          git add -- pkg/sdk/version.go
+          test "$(git diff --cached --name-only)" = pkg/sdk/version.go
+          git -c core.hooksPath=/dev/null commit -m "Update SDK version to $TAG"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=credential.helper
+          export GIT_CONFIG_VALUE_0=''
+          export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git push origin HEAD:refs/heads/main

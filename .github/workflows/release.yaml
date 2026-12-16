@@ -3,56 +3,95 @@ name: Release
 on:
   push:
     tags:
-      - "*"
+      - "v*"
+
+permissions:
+  contents: read
 
 jobs:
-  release:
-    runs-on: macos-latest
-    permissions:
-      contents: read
-      id-token: write # <-- needed for cosign keyless (OIDC)
+  validate-tag:
+    runs-on: ubuntu-latest
     steps:
-      - name: Mint baton-ci app token
-        id: ci-token
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.BATON_CI_CLIENT_ID }}
-          private-key: ${{ secrets.BATON_CI_SECRET_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }},conductorone/homebrew-baton
+      - name: Refuse tag deletion
+        env:
+          DELETED: ${{ github.event.deleted }}
+        run: test "$DELETED" = false
 
-      - name: Set up Gon
-        run: brew tap conductorone/gon && brew install conductorone/gon/gon
+      - name: Checkout release validation
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ConductorOne/github-workflows
+          ref: bf27a23b7db9b254ad6ded53aebf69c814d55e94 # v4
+          path: _workflows
+          persist-credentials: false
+
+      - name: Validate release tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash _workflows/scripts/validate-release-tag.sh
+
+  release:
+    needs: validate-tag
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: _caller
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: _caller
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify release checkout
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EVENT_SHA"
+          test "$(git rev-parse --verify "refs/tags/${TAG}^{commit}")" = "$EVENT_SHA"
+
+      - name: Install locked release tools
+        uses: ConductorOne/github-workflows/.github/actions/locked-tools@bf27a23b7db9b254ad6ded53aebf69c814d55e94 # v4
+        with:
+          tools: go,goreleaser,gon
 
       - name: Import Keychain Certs
-        uses: apple-actions/import-codesign-certs@v3
+        uses: apple-actions/import-codesign-certs@63fff01cd422d4b7b855d40ca1e9d34d2de9427d # v3
         with:
           p12-file-base64: ${{ secrets.APPLE_SIGNING_KEY_P12 }}
           p12-password: ${{ secrets.APPLE_SIGNING_KEY_P12_PASSWORD }}
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-
-      - name: Download syft
-        uses: anchore/sbom-action/download-syft@v0
-
-      - name: Checkout code
-        uses: actions/checkout@v6
+      - name: Mint baton-ci app token
+        id: ci-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
-          fetch-depth: 0 # Required to get the tags & commit history for changelog.
-          token: ${{ steps.ci-token.outputs.token }}
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: "go.mod"
+          client-id: ${{ vars.BATON_CI_CLIENT_ID }}
+          private-key: ${{ secrets.BATON_CI_SECRET_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            baton-sdk
+            homebrew-baton
+          permission-contents: write
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          version: "~> v2.13"
-          args: release --clean --config .goreleaser.yaml
+        run: goreleaser release --clean --config .goreleaser.yaml
         env:
           GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+          GOTOOLCHAIN: local
           AC_PASSWORD: ${{ secrets.AC_PASSWORD }}
           AC_PROVIDER: ${{ secrets.AC_PROVIDER }}

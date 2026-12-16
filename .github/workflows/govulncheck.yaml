@@ -107,7 +107,7 @@ jobs:
       # the fix branch, open, update and close its pull request.
       - name: Mint baton-ci app token
         id: ci-token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           app-id: ${{ vars.BATON_CI_CLIENT_ID }}
           private-key: ${{ secrets.BATON_CI_SECRET_KEY }}
@@ -118,14 +118,14 @@ jobs:
 
       - name: Checkout code
         if: needs.scan.outputs.changed == 'true'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: main
           persist-credentials: false
 
       - name: Download the fix
         if: needs.scan.outputs.changed == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: govulncheck-fix
           path: ${{ runner.temp }}/govulncheck
