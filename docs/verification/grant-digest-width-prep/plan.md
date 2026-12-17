@@ -56,4 +56,13 @@ This change does not make that move.
 
 ## Change orders
 
-None yet.
+- **CO1 (extension, 2026-12-17).** The C7 run showed the fold's scratch at
+  3/3/24 holding one entry per 24-bit bucket: 14.5M entries (404 MB) for a
+  33.5M-row partition whose chosen width is 17. `grantDigestFold` now
+  accumulates at `chooseDigestWidth` of the build's total row count
+  (`spillSorter.count`) and `closePartition` errors if a partition's width
+  exceeds it. Stays HIGH and inside the constraints: stored bytes are
+  unchanged (C1, C2, C4 re-run), and the Cost constraint's bound tightens to
+  at most min(partition rows, 2^`chooseDigestWidth`(build rows)) entries. New
+  criterion C11: a partition wider than the fold's resolution fails the build
+  (`TestGrantDigestFoldRejectsPartitionAboveResolution`).
