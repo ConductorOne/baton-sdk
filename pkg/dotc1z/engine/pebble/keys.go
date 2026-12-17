@@ -368,8 +368,8 @@ func GrantByEntPrincHashUpperBound() []byte {
 // The tuple escape is order-preserving, so node keys still sort in raw
 // partition order. level 0 is the root (bucket_prefix empty); level 1
 // is the single leaf level, one node per non-empty bucket, whose
-// bucket_prefix is the bucket index LEFT-ALIGNED in 2 raw bytes
-// (digestLeafPrefixLen). The left alignment makes leaf keys sort in
+// bucket_prefix is the bucket index LEFT-ALIGNED in digestLeafPrefixLen
+// raw bytes. The left alignment makes leaf keys sort in
 // bucket-hash order at every digest width, so the comparison's
 // fold-to-coarser-width merge is a single contiguous scan of this
 // range. See digest.go for the node value framing.

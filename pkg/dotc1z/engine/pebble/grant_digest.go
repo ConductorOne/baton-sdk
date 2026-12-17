@@ -276,7 +276,7 @@ func PrincipalDigestBucket(principalRT, principalID string, level int) (connecto
 	if level == 0 {
 		return connectorstore.GrantDigestBucket{Level: 0, Index: 0}, nil
 	}
-	idx := uint32(PrincipalBucketHash(principalRT, principalID) >> (64 - level)) //nolint:gosec // level <= DigestBucketHashBits (16), so the shift leaves at most 16 bits
+	idx := uint32(PrincipalBucketHash(principalRT, principalID) >> (64 - level)) //nolint:gosec // level <= DigestBucketHashBits <= 32, so the shift leaves at most 32 bits
 	return connectorstore.GrantDigestBucket{Level: level, Index: idx}, nil
 }
 
@@ -551,7 +551,7 @@ const grantHashIndexKeyPrefixLen = 4
 // key around the raw bucket hash, into dst:
 //
 //	primary = v3|typeGrant|0x00| ent_rt|0|ent_rid|0|ent_flag|0|ent_tail |0| p_rt|0|p_id
-//	index   = v3|typeIndex|idx |0x00| ent_rt|0|ent_rid|0|ent_flag|0|ent_tail |0| bh[0:2] | p_rt|0|p_id
+//	index   = v3|typeIndex|idx |0x00| ent_rt|0|ent_rid|0|ent_flag|0|ent_tail |0| bh[:digestBucketHashLen] | p_rt|0|p_id
 //
 // The segments are already escaped and the tuple encoding is
 // canonical, so the raw byte splice is byte-identical to
