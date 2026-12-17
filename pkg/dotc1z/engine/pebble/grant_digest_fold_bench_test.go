@@ -12,7 +12,7 @@ func BenchmarkNewGrantDigestFold(b *testing.B) {
 	e, _ := newTestEngine(b)
 	b.ReportAllocs()
 	for range b.N {
-		f, err := newGrantDigestFold(e)
+		f, err := newGrantDigestFold(e, int64(digestTargetBucketSize)<<digestMaxWidthBits)
 		if err != nil {
 			b.Fatal(err)
 		}

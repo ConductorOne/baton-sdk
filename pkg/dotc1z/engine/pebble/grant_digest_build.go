@@ -30,10 +30,11 @@ import (
 // digest fold order. The final k-way merge therefore does double duty:
 // it streams the rows into the index SST (ingested over the excised
 // index range, like by_principal) AND folds the digests on the fly
-// (grantDigestFold), accumulating each partition's buckets at max width
-// and folding down to chooseDigestWidth's pick when the partition
-// closes — the total count isn't known until then, and XOR
-// split-independence makes the fold-down exact.
+// (grantDigestFold), accumulating each partition's buckets at the
+// width chooseDigestWidth picks for the whole build's row count and
+// folding down to the partition's own pick when it closes — the
+// partition's count isn't known until then, and XOR split-independence
+// makes the fold-down exact.
 //
 // Digest nodes do NOT ride the index SST: typeDigest is separated from
 // the index keyspace by typeCounter/typeSession, and an excise span
@@ -142,16 +143,20 @@ func (d *Digests) clearGrantDigestBuildPending() error {
 // grantDigestFold streams the merge's (index key, content hash) rows
 // into digest nodes. Rows arrive in whole-key order, which is
 // (partition, bucket hash) order: each partition is a contiguous run,
-// and within it all rows of one max-width bucket are contiguous and
-// buckets ascend. The fold keeps one entry per max-width bucket of the
-// open partition in buckets, reused across partitions, so its memory is
-// O(distinct max-width buckets in the largest partition), at most
-// 2^digestMaxWidthBits entries. add rejects a row whose bucket is below
-// the previous row's in the same partition.
+// and within it all rows of one bucket are contiguous and buckets
+// ascend. The fold keeps one entry per resolutionBits-wide bucket of
+// the open partition in buckets, reused across partitions: at most
+// min(partition rows, 2^resolutionBits) entries. add rejects a row
+// whose bucket is below the previous row's in the same partition.
 type grantDigestFold struct {
 	e          *Engine
 	opts       *pebble.WriteOptions
 	flushBytes int // digestNodeBatchFlushBytes, or the engine's test override
+
+	// resolutionBits is chooseDigestWidth of the build's total row
+	// count. No partition holds more rows than the build, so no
+	// partition's width exceeds it; closePartition rejects one that does.
+	resolutionBits int
 
 	buckets []grantDigestFoldBucket // ascending by prefix within the open partition
 
@@ -175,25 +180,26 @@ type grantDigestFold struct {
 	nodes      int64
 }
 
-// grantDigestFoldBucket accumulates one max-width bucket of the open
-// partition.
+// grantDigestFoldBucket accumulates one resolutionBits-wide bucket of
+// the open partition.
 type grantDigestFoldBucket struct {
 	prefix digestHashPrefix
 	count  int64
 	xor    [hashLen]byte
 }
 
-func newGrantDigestFold(e *Engine) (*grantDigestFold, error) {
+func newGrantDigestFold(e *Engine, rows int64) (*grantDigestFold, error) {
 	opts := recordWriteOpts
 	flushBytes := digestNodeBatchFlushBytes
 	if e.test.digestNodeFlushBytes > 0 {
 		flushBytes = e.test.digestNodeFlushBytes
 	}
 	f := &grantDigestFold{
-		e:          e,
-		opts:       opts,
-		flushBytes: flushBytes,
-		batch:      e.db.NewDigestBatch(),
+		e:              e,
+		opts:           opts,
+		flushBytes:     flushBytes,
+		resolutionBits: chooseDigestWidth(rows),
+		batch:          e.db.NewDigestBatch(),
 	}
 	// The build only Sets nodes: clear every prior digest first so a
 	// reseal can't leave stale partitions (dropped entitlements, width
@@ -221,6 +227,7 @@ func (f *grantDigestFold) add(partitionBytes []byte, bucket digestHashPrefix, co
 		f.partition = append(f.partition[:0], partitionBytes...)
 		f.havePartition = true
 	}
+	bucket = bucket.leafPrefix(f.resolutionBits)
 	n := len(f.buckets)
 	switch {
 	case n == 0 || f.buckets[n-1].prefix < bucket:
@@ -247,15 +254,18 @@ func (f *grantDigestFold) closePartition() error {
 	}
 	partition := string(f.partition)
 	width := chooseDigestWidth(f.total)
+	if width > f.resolutionBits {
+		return fmt.Errorf("grant digest fold: partition of %d rows needs width %d, above the fold's resolution %d", f.total, width, f.resolutionBits)
+	}
 	rootKey := encodeDigestNodeKey(grantDigestSpec.indexID, partition, digestLevelRoot, nil)
 	if err := f.batch.Set(rootKey, packDigestRoot(width, f.total, f.rootXor[:])); err != nil {
 		return err
 	}
 	f.nodes++
 	if width > 0 {
-		// Fold the max-width buckets (ascending) down to the chosen
-		// width: consecutive buckets sharing the top `width` bits merge
-		// into one leaf. Exact by XOR split-independence.
+		// Fold the resolutionBits-wide buckets (ascending) down to the
+		// chosen width: consecutive buckets sharing the top `width` bits
+		// merge into one leaf. Exact by XOR split-independence.
 		for i := 0; i < len(f.buckets); {
 			leaf := f.buckets[i].prefix.leafPrefix(width)
 			var digest [hashLen]byte
@@ -506,7 +516,7 @@ func (d *Digests) buildGrantDigestsFromSpill(ctx context.Context, dir string, ha
 		return d.clearGrantDigestBuildPending()
 	}
 
-	fold, err := newGrantDigestFold(d.e)
+	fold, err := newGrantDigestFold(d.e, hashIdx.count)
 	if err != nil {
 		return err
 	}

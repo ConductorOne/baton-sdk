@@ -44,13 +44,14 @@ func TestGrantDigestFoldRejectsOutOfOrderBuckets(t *testing.T) {
 	ch[0] = 1
 	lo, hi := digestHashPrefix(3), digestHashPrefix(5)
 
-	f, err := newGrantDigestFold(e)
+	maxResolutionRows := int64(digestTargetBucketSize) << digestMaxWidthBits
+	f, err := newGrantDigestFold(e, maxResolutionRows)
 	require.NoError(t, err)
 	defer f.abort()
 	require.NoError(t, f.add([]byte("p1"), hi, ch[:]))
 	require.Error(t, f.add([]byte("p1"), lo, ch[:]))
 
-	g, err := newGrantDigestFold(e)
+	g, err := newGrantDigestFold(e, maxResolutionRows)
 	require.NoError(t, err)
 	defer g.abort()
 	for _, partition := range []string{"p1", "p2"} {
@@ -58,6 +59,21 @@ func TestGrantDigestFoldRejectsOutOfOrderBuckets(t *testing.T) {
 			require.NoError(t, g.add([]byte(partition), b, ch[:]), "partition %s bucket %d", partition, b)
 		}
 	}
+}
+
+func TestGrantDigestFoldRejectsPartitionAboveResolution(t *testing.T) {
+	e, _ := newTestEngine(t)
+	var ch [hashLen]byte
+	ch[0] = 1
+
+	f, err := newGrantDigestFold(e, 1)
+	require.NoError(t, err)
+	defer f.abort()
+	require.Zero(t, f.resolutionBits)
+	for i := range digestTargetBucketSize + 1 {
+		require.NoError(t, f.add([]byte("p1"), digestHashPrefix(i), ch[:]))
+	}
+	require.ErrorContains(t, f.finish(), "above the fold's resolution")
 }
 
 func TestDigestForcedMaxWidthAgreesWithRecount(t *testing.T) {
