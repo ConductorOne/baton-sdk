@@ -1,18 +1,33 @@
-// Package duty holds the builders connectors use to declare which duties an
-// entitlement allows. Attach the mappings with entitlement.WithDuties.
+// Package duty holds the list of duty IDs and the builders connectors use to
+// declare which duties an entitlement allows. Attach the mappings with
+// entitlement.WithDuties.
 //
-// Duty IDs are plain strings defined by ConductorOne's duty catalog, named
-// <object>.<action> in lowercase, such as "payment.release". A list of duty
-// names will be added to this package in a later release once they are
-// settled; until then pass the ID as a string.
+// Duty IDs are defined by ConductorOne's duty catalog, named
+// <object>.<action> in lowercase, such as "payment.release". This package
+// is the list of them: each one is an ID constant (for example
+// PaymentRelease), described by a Definition that All and Lookup return.
+// Connectors should use the constants rather than writing the strings out.
 //
 // Exact and Inclusive return the wire message and take an optional
 // description:
 //
 //	entitlement.WithDuties(
-//		duty.Exact("payment.release"),
-//		duty.Inclusive("payment.authorize", "Finance Administrator role"),
+//		duty.Exact(duty.PaymentRelease),
+//		duty.Inclusive(duty.PaymentAuthorize, "Finance Administrator role"),
 //	)
+//
+// Validate does not require an ID to be on the list, so a connector can use
+// an ID the SDK does not know yet and plain strings keep working. Known
+// reports whether an ID is on the list.
+//
+// Some older duties overlap newer ones, and each constant's description says
+// which to use: payment.prepare and payment.create, journal_entry.prepare and
+// journal_entry.create, invoice.record and vendor_invoice.create, and
+// vendor_payment_instructions.change and vendor_bank_account.change.
+//
+// To add a duty, append a constant and a Definition to ids.go. Never edit or
+// remove an existing ID: a duty whose meaning changes gets a new ID, and a
+// duty that is no longer offered stays on the list with Retired set.
 package duty
 
 import (
@@ -26,9 +41,8 @@ import (
 // Exact returns a mapping for an entitlement that exists to grant this one
 // duty. The optional description is a plain-English note shown to people
 // and is never matched on; if more than one is passed, the first is used,
-// and with none the description is empty. It accepts any string type so
-// typed duty-name constants can be added in a later release without an API
-// change.
+// and with none the description is empty. It accepts an ID or any
+// other string type.
 func Exact[T ~string](id T, description ...string) *v2.DutyMapping {
 	return mapping(string(id), v2.DutyMappingPrecision_DUTY_MAPPING_PRECISION_EXACT, description)
 }
@@ -36,9 +50,8 @@ func Exact[T ~string](id T, description ...string) *v2.DutyMapping {
 // Inclusive returns a mapping for a broad entitlement that allows this duty
 // among others. The optional description is a plain-English note shown to
 // people and is never matched on; if more than one is passed, the first is
-// used, and with none the description is empty. It accepts any string type
-// so typed duty-name constants can be added in a later release without an
-// API change.
+// used, and with none the description is empty. It accepts an ID or any
+// other string type.
 func Inclusive[T ~string](id T, description ...string) *v2.DutyMapping {
 	return mapping(string(id), v2.DutyMappingPrecision_DUTY_MAPPING_PRECISION_INCLUSIVE, description)
 }
