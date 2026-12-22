@@ -108,16 +108,28 @@ func TestUsageErrors(t *testing.T) {
 // status other than 200 is returned for every request.
 func registry(t *testing.T, status int, schema string) *httptest.Server {
 	t.Helper()
+	return registryVersions(t, status, map[string]string{"v1.0.0": schema}, "v1.0.0", "v1.0.0")
+}
+
+// registryVersions serves baton-demo with stable and latest at the given
+// versions and a config schema for each version in schemas. An unknown path
+// gets the registry's not-found body.
+func registryVersions(t *testing.T, status int, schemas map[string]string, stable, latest string) *httptest.Server {
+	t.Helper()
+	const base = "/connectors/ConductorOne/baton-demo"
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := strings.TrimPrefix(r.URL.Path, base+"/versions/")
+		schema, isVersion := schemas[v]
 		switch {
 		case status != http.StatusOK:
 			w.WriteHeader(status)
-		case r.URL.Path == "/connectors/ConductorOne/baton-demo":
-			_ = json.NewEncoder(w).Encode(map[string]any{"connector": map[string]any{"stable": "v1.0.0", "latest": "v1.0.0"}})
-		case r.URL.Path == "/connectors/ConductorOne/baton-demo/versions/v1.0.0":
+		case r.URL.Path == base:
+			_ = json.NewEncoder(w).Encode(map[string]any{"connector": map[string]any{"stable": stable, "latest": latest}})
+		case isVersion && v != r.URL.Path:
 			_ = json.NewEncoder(w).Encode(map[string]any{"release": map[string]any{"configSchema": schema}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":5,"message":"not found"}`))
 		}
 	}))
 }
@@ -160,7 +172,7 @@ func TestNotReleased(t *testing.T) {
 	defer srv.Close()
 	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
 	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-new")
-	if code != exitOK || !strings.Contains(out, "baton-new has no release in the registry") {
+	if code != exitOK || !strings.Contains(out, "ConductorOne/baton-new has no release in the registry") {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }
@@ -171,6 +183,51 @@ func TestNoReleasedSchema(t *testing.T) {
 	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
 	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
 	if code != exitOK || !strings.Contains(out, "none of its channel versions has a config schema") {
+		t.Fatalf("code %d out %q", code, out)
+	}
+}
+
+func TestWrongRegistryURLWarns(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not found"}`))
+	}))
+	defer srv.Close()
+	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
+	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL+"/api/v1/catalog/lambda", "--connector", "baton-demo")
+	if code != exitOK || !strings.Contains(out, "warning: Cannot read the released schema") || !strings.Contains(out, "check the registry URL") {
+		t.Fatalf("code %d out %q", code, out)
+	}
+}
+
+func TestUnreadableReleaseKeepsOtherVersions(t *testing.T) {
+	srv := registryVersions(t, http.StatusOK, map[string]string{
+		"v1.0.0": `{"fields":[{"name":"region","isSecret":true,"stringField":{}}]}`,
+		"v1.1.0": `{"fields":[{"name":"x","stringField":{"type":"STRING_FIELD_TYPE_FROM_A_NEWER_SDK"}}]}`,
+	}, "v1.0.0", "v1.1.0")
+	defer srv.Close()
+	p := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
+	code, out := lint(t, nil, srv.Client(), "--schema", p, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
+	if code != exitFindings {
+		t.Fatalf("code %d out %q", code, out)
+	}
+	for _, want := range []string{
+		"Cannot read the config schema of released version v1.1.0 (latest)",
+		"Compared with released versions: v1.0.0 (stable).",
+		`Field "region" is secret in the released version`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
+	}
+}
+
+func TestNoReadableReleaseWarns(t *testing.T) {
+	srv := registry(t, http.StatusOK, `{"fields":"x"}`)
+	defer srv.Close()
+	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
+	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
+	if code != exitOK || !strings.Contains(out, "No released config schema could be read") {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }

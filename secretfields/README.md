@@ -81,8 +81,14 @@ up to 3 times after a rate limit (HTTP 429), a server error or a network
 error, and follows `Retry-After` up to 5 seconds. If the registry still
 cannot be read, or if none of the channel versions has a
 config schema in the registry, the lint shows a warning, skips only this
-comparison, and runs the other rules. A connector that has no release gets a
-notice, and the normal rules apply.
+comparison, and runs the other rules. A released version whose config schema
+the lint cannot read (for example, a string type from a newer SDK) gets its
+own warning, and the lint compares with the other versions.
+
+A connector that has no release gets a notice, and the normal rules apply.
+The lint treats a 404 as "no release" only when the body is the registry's
+not-found status (`{"code":5,...}`). Any other 404, for example from a wrong
+`--registry` path, is an error and gives a warning.
 
 ## How to fix a finding
 

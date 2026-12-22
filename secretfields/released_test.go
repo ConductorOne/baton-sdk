@@ -123,9 +123,8 @@ func TestFetchReleasedNoSchema(t *testing.T) {
 
 func TestFetchReleasedErrors(t *testing.T) {
 	for name, routes := range map[string]map[string]any{
-		"rate limited":   {demo: http.StatusTooManyRequests},
-		"version error":  {demo: connector("v1.0.0", "", ""), demo + "/versions/v1.0.0": http.StatusInternalServerError},
-		"invalid schema": {demo: connector("v1.0.0", "", ""), demo + "/versions/v1.0.0": release(`{"fields":"x"}`)},
+		"rate limited":  {demo: http.StatusTooManyRequests},
+		"version error": {demo: connector("v1.0.0", "", ""), demo + "/versions/v1.0.0": http.StatusInternalServerError},
 	} {
 		srv := registryServer(t, routes)
 		_, err := FetchReleased(context.Background(), srv.Client(), srv.URL, "ConductorOne", "baton-demo")
@@ -206,6 +205,48 @@ func TestParseRetryAfter(t *testing.T) {
 	} {
 		if got := parseRetryAfter(in); got != want {
 			t.Errorf("parseRetryAfter(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestFetchReleasedKeepsVersionsThatParse(t *testing.T) {
+	srv := registryServer(t, map[string]any{
+		demo:                      connector("v1.0.0", "", "v1.1.0"),
+		demo + "/versions/v1.0.0": release(`{"fields":[{"name":"api-token","isSecret":true,"stringField":{}}]}`),
+		demo + "/versions/v1.1.0": release(`{"fields":[{"name":"x","stringField":{"type":"STRING_FIELD_TYPE_FROM_A_NEWER_SDK"}}]}`),
+	})
+	defer srv.Close()
+	got, err := FetchReleased(context.Background(), srv.Client(), srv.URL, "ConductorOne", "baton-demo")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, err %v", got, err)
+	}
+	if got[0].Err != nil || got[0].Config == nil || got[1].Err == nil || got[1].Config != nil || got[1].Version != "v1.1.0" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestFetchReleasedOther404IsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not found"}`))
+	}))
+	defer srv.Close()
+	_, err := FetchReleased(context.Background(), srv.Client(), srv.URL+"/api/v1/catalog/lambda", "ConductorOne", "baton-demo")
+	if err == nil || errors.Is(err, ErrNotReleased) || !strings.Contains(err.Error(), "check the registry URL") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestIsRegistryNotFound(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"code":5,"message":"connector ConductorOne/x not found"}`: true,
+		`{"code":3,"message":"bad"}`:                                false,
+		`{"error":"not found"}`:                                     false,
+		`not json`:                                                  false,
+		``:                                                          false,
+	} {
+		if got := isRegistryNotFound(strings.NewReader(body)); got != want {
+			t.Errorf("isRegistryNotFound(%q) = %v", body, got)
 		}
 	}
 }

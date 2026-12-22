@@ -47,11 +47,14 @@ var ErrNoReleasedSchema = errors.New("no released version has a config schema in
 var channelOrder = []string{"stable", "preview", "latest"}
 
 // ReleasedSchema is the config schema of one released version, with the
-// channels that point at it.
+// channels that point at it. When the registry has a config schema for the
+// version that ParseConfiguration cannot read, Err is set and Config is nil,
+// so the caller can still compare with the other versions.
 type ReleasedSchema struct {
 	Channels []string
 	Version  string
 	Config   *Configuration
+	Err      error
 }
 
 type registryConnector struct {
@@ -71,7 +74,8 @@ type registryRelease struct {
 // FetchReleased reads the connector named name in org from the registry at
 // registryURL. It returns the config schema of each distinct version that a
 // channel (stable, preview, latest) points at. A version without a config
-// schema in the registry is left out.
+// schema in the registry is left out. A version whose config schema does not
+// parse is returned with Err set.
 func FetchReleased(ctx context.Context, client *http.Client, registryURL, org, name string) ([]ReleasedSchema, error) {
 	if client == nil {
 		client = http.DefaultClient
@@ -117,11 +121,8 @@ func FetchReleased(ctx context.Context, client *http.Client, registryURL, org, n
 			continue
 		}
 		cfg, err := ParseConfiguration([]byte(r.Release.ConfigSchema))
-		if err != nil {
-			return nil, fmt.Errorf("released version %s: %w", v, err)
-		}
 		index[v] = len(out)
-		out = append(out, ReleasedSchema{Channels: []string{ch}, Version: v, Config: cfg})
+		out = append(out, ReleasedSchema{Channels: []string{ch}, Version: v, Config: cfg, Err: err})
 	}
 	switch {
 	case !released:
@@ -133,7 +134,7 @@ func FetchReleased(ctx context.Context, client *http.Client, registryURL, org, n
 }
 
 // getJSON decodes the response of a GET into v. It returns false, and no
-// error, for HTTP 404. It tries a request again after a rate limit, a server
+// error, for a registry not-found response (HTTP 404 with gRPC code 5). It tries a request again after a rate limit, a server
 // error or a network error, until registryAttempts or the context ends.
 func getJSON(ctx context.Context, client *http.Client, u string, v any) (bool, error) {
 	var lastErr error
@@ -178,7 +179,10 @@ func getJSONOnce(ctx context.Context, client *http.Client, u string, v any) (boo
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return false, -1, nil
+		if isRegistryNotFound(resp.Body) {
+			return false, -1, nil
+		}
+		return false, -1, fmt.Errorf("registry returned HTTP 404 for %s without a registry not-found body; check the registry URL", req.URL.Path)
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError:
 		return false, parseRetryAfter(resp.Header.Get("Retry-After")), fmt.Errorf("registry returned HTTP %d for %s", resp.StatusCode, req.URL.Path)
 	case resp.StatusCode != http.StatusOK:
@@ -192,6 +196,24 @@ func getJSONOnce(ctx context.Context, client *http.Client, u string, v any) (boo
 		return false, -1, fmt.Errorf("registry response for %s: %w", req.URL.Path, err)
 	}
 	return true, -1, nil
+}
+
+// grpcCodeNotFound is the gRPC status code that the registry puts in the body
+// of a 404 for a connector or version that does not exist.
+const grpcCodeNotFound = 5
+
+// isRegistryNotFound reports whether a 404 body is the registry's own
+// not-found status, {"code":5,...}. A 404 from a wrong path has another body,
+// and is an error, not a missing connector.
+func isRegistryNotFound(body io.Reader) bool {
+	var status struct {
+		Code *int `json:"code"`
+	}
+	data, err := io.ReadAll(io.LimitReader(body, 64<<10))
+	if err != nil || json.Unmarshal(data, &status) != nil {
+		return false
+	}
+	return status.Code != nil && *status.Code == grpcCodeNotFound
 }
 
 // parseRetryAfter reads a Retry-After value in seconds. An HTTP date or an

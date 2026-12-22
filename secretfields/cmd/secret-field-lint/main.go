@@ -102,7 +102,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer, cl
 		cancel()
 		switch {
 		case errors.Is(err, secretfields.ErrNotReleased):
-			out.notice(fmt.Sprintf("%s has no release in the registry. No released schema to compare with.", o.connector))
+			out.notice(fmt.Sprintf("%s/%s has no release in the registry. No released schema to compare with. "+
+				"If the connector is released, check --org and --connector.", o.org, o.connector))
 		case errors.Is(err, secretfields.ErrNoReleasedSchema):
 			out.warning(fmt.Sprintf("%s has releases, but none of its channel versions has a config schema in the registry. "+
 				"The comparison with the released version is skipped. The other rules ran.", o.connector))
@@ -112,8 +113,17 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer, cl
 			cfgs := make([]*secretfields.Configuration, 0, len(released))
 			versions := make([]string, 0, len(released))
 			for _, r := range released {
+				label := fmt.Sprintf("%s (%s)", r.Version, strings.Join(r.Channels, ", "))
+				if r.Err != nil {
+					out.warning(fmt.Sprintf("Cannot read the config schema of released version %s: %v. This version is left out of the comparison.", label, r.Err))
+					continue
+				}
 				cfgs = append(cfgs, r.Config)
-				versions = append(versions, fmt.Sprintf("%s (%s)", r.Version, strings.Join(r.Channels, ", ")))
+				versions = append(versions, label)
+			}
+			if len(cfgs) == 0 {
+				out.warning("No released config schema could be read. The comparison with the released version is skipped. The other rules ran.")
+				break
 			}
 			out.notice("Compared with released versions: " + strings.Join(versions, "; ") + ".")
 			for _, f := range secretfields.CompareReleased(cfgs, cfg) {
