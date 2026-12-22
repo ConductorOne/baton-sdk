@@ -165,6 +165,48 @@ func (m *BatonActionSchema) validate(all bool) error {
 
 	// no validation rules for Description
 
+	_BatonActionSchema_ActionType_Unique := make(map[ActionType]struct{}, len(m.GetActionType()))
+
+	for idx, item := range m.GetActionType() {
+		_, _ = idx, item
+
+		if _, exists := _BatonActionSchema_ActionType_Unique[item]; exists {
+			err := BatonActionSchemaValidationError{
+				field:  fmt.Sprintf("ActionType[%v]", idx),
+				reason: "repeated value must contain unique items",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		} else {
+			_BatonActionSchema_ActionType_Unique[item] = struct{}{}
+		}
+
+		if _, ok := _BatonActionSchema_ActionType_NotInLookup[item]; ok {
+			err := BatonActionSchemaValidationError{
+				field:  fmt.Sprintf("ActionType[%v]", idx),
+				reason: "value must not be in list [0]",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if _, ok := ActionType_name[int32(item)]; !ok {
+			err := BatonActionSchemaValidationError{
+				field:  fmt.Sprintf("ActionType[%v]", idx),
+				reason: "value must be one of the defined enum values",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+	}
+
 	// no validation rules for ResourceTypeId
 
 	if len(errors) > 0 {
@@ -246,6 +288,10 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = BatonActionSchemaValidationError{}
+
+var _BatonActionSchema_ActionType_NotInLookup = map[ActionType]struct{}{
+	0: {},
+}
 
 // Validate checks the field values on InvokeActionRequest with the rules
 // defined in the proto definition for this message. If any rules are
