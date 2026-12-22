@@ -1,0 +1,472 @@
+[
+ {
+  "name": "password",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "db-passwd",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "client-secret",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "client_secrets",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "api-token",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "apikey",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "ssh-passphrase",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "credential",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "service-credentials",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "client-secret",
+  "kind": "string",
+  "want": "",
+  "isSecret": true,
+  "note": "marked secret"
+ },
+ {
+  "name": "pat",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04"
+ },
+ {
+  "name": "github-pat",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04"
+ },
+ {
+  "name": "dsn",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04"
+ },
+ {
+  "name": "database-dsn",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04"
+ },
+ {
+  "name": "jwt",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04"
+ },
+ {
+  "name": "signing-jwt",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04"
+ },
+ {
+  "name": "connection-string",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04 segment pair"
+ },
+ {
+  "name": "connection_string",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04 segment pair"
+ },
+ {
+  "name": "connectionString",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04 segment pair"
+ },
+ {
+  "name": "ConnectionString",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04 segment pair"
+ },
+ {
+  "name": "db-connection-string",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "D-04 segment pair"
+ },
+ {
+  "name": "connection-timeout",
+  "kind": "string",
+  "want": "",
+  "note": "not the connection+string pair"
+ },
+ {
+  "name": "string-connection",
+  "kind": "string",
+  "want": "",
+  "note": "not the connection+string pair"
+ },
+ {
+  "name": "connection",
+  "kind": "string",
+  "want": "",
+  "note": "not the connection+string pair"
+ },
+ {
+  "name": "path",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "patch",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "pattern",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "spatial",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "jwt-subject",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "jwt-issuer",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "jwt-audience",
+  "kind": "string",
+  "want": "",
+  "note": "no credential segment, or D-04 exemption"
+ },
+ {
+  "name": "api-key",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "private-key",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "access-key",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "signing-key",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "session-key",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "APIKey",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "apiKey",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "AccessKey",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "APIKEY",
+  "kind": "string",
+  "want": "UnmarkedCredential",
+  "note": "uppercase run is one segment: apikey"
+ },
+ {
+  "name": "key",
+  "kind": "string",
+  "want": "",
+  "note": "key without a qualifier, or exempt suffix"
+ },
+ {
+  "name": "sort-key",
+  "kind": "string",
+  "want": "",
+  "note": "key without a qualifier, or exempt suffix"
+ },
+ {
+  "name": "partition-key",
+  "kind": "string",
+  "want": "",
+  "note": "key without a qualifier, or exempt suffix"
+ },
+ {
+  "name": "public-key",
+  "kind": "string",
+  "want": "",
+  "note": "key without a qualifier, or exempt suffix"
+ },
+ {
+  "name": "key-name",
+  "kind": "string",
+  "want": "",
+  "note": "key without a qualifier, or exempt suffix"
+ },
+ {
+  "name": "token-url",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "api-key-id",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "secret-name",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "password-file",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "credentials-path",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "token-endpoint",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "auth-token-type",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "secret-prefix",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "webhook-url",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "database-uri",
+  "kind": "string",
+  "want": "",
+  "note": "exempt last segment"
+ },
+ {
+  "name": "access-token-url",
+  "kind": "string",
+  "want": "",
+  "note": "accepted false negative: exempt suffix wins even if the value is a token"
+ },
+ {
+  "name": "client.secret",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "client secret",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "clientSecret",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "OAuthToken",
+  "kind": "string",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "api-token",
+  "kind": "string:multiline",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "external-token",
+  "kind": "string:random",
+  "want": "UnmarkedCredential",
+  "note": "RANDOM uses the name test"
+ },
+ {
+  "name": "tenant-name",
+  "kind": "string:random",
+  "want": ""
+ },
+ {
+  "name": "secret-option",
+  "kind": "string:connector_derived_options",
+  "want": "UnmarkedCredential",
+  "note": "treated as plain text"
+ },
+ {
+  "name": "private-key-pem",
+  "kind": "string:file_upload",
+  "want": "UnmarkedFileUpload",
+  "note": "file uploads must be secret"
+ },
+ {
+  "name": "kubeconfig",
+  "kind": "string:file_upload",
+  "want": "UnmarkedFileUpload",
+  "note": "name test does not apply"
+ },
+ {
+  "name": "key-file",
+  "kind": "string:file_upload",
+  "want": "UnmarkedFileUpload",
+  "note": "exemption does not apply to file uploads"
+ },
+ {
+  "name": "kubeconfig",
+  "kind": "string:file_upload",
+  "want": "",
+  "isSecret": true
+ },
+ {
+  "name": "oauth-token",
+  "kind": "string:oauth2",
+  "want": "",
+  "note": "C1 seals OAuth2 values by type"
+ },
+ {
+  "name": "header-secrets",
+  "kind": "string_map",
+  "want": "UnmarkedCredential"
+ },
+ {
+  "name": "labels",
+  "kind": "string_map",
+  "want": ""
+ },
+ {
+  "name": "header-secrets",
+  "kind": "string_map",
+  "want": "",
+  "isSecret": true
+ },
+ {
+  "name": "allowed-groups",
+  "kind": "string_slice",
+  "want": ""
+ },
+ {
+  "name": "allowed-groups",
+  "kind": "string_slice",
+  "want": "SecretSlice",
+  "isSecret": true
+ },
+ {
+  "name": "api-token",
+  "kind": "string_slice",
+  "want": "CredentialSlice"
+ },
+ {
+  "name": "api-token",
+  "kind": "string_slice",
+  "want": "SecretSlice",
+  "isSecret": true
+ },
+ {
+  "name": "skip-password-check",
+  "kind": "bool",
+  "want": ""
+ },
+ {
+  "name": "token-ttl",
+  "kind": "int",
+  "want": ""
+ },
+ {
+  "name": "secret-thing",
+  "kind": "other",
+  "want": ""
+ },
+ {
+  "name": "log-level-token",
+  "kind": "string",
+  "want": "",
+  "isOps": true,
+  "note": "ops fields are skipped"
+ },
+ {
+  "name": "ops-file",
+  "kind": "string:file_upload",
+  "want": "",
+  "isOps": true
+ },
+ {
+  "name": "api-tokens",
+  "kind": "string",
+  "want": "",
+  "note": "known gap: plural tokens and passwords are not credential segments in the RFC list"
+ },
+ {
+  "name": "db-passwords",
+  "kind": "string",
+  "want": "",
+  "note": "known gap: plural tokens and passwords are not credential segments in the RFC list"
+ }
+]
