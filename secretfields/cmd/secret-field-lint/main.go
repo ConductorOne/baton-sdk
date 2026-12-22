@@ -34,7 +34,7 @@ type options struct {
 	allowlistEnv  string
 	allowlistFile string
 	mode          string
-	catalogURL    string
+	registryURL   string
 	connector     string
 	org           string
 	format        string
@@ -48,9 +48,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer, cl
 	fs.StringVar(&o.allowlistEnv, "allowlist-env", "", "name of the environment variable that holds the allowlist JSON")
 	fs.StringVar(&o.allowlistFile, "allowlist-file", "", "path to a file that holds the allowlist JSON")
 	fs.StringVar(&o.mode, "mode", "warn", "warn or fail")
-	fs.StringVar(&o.catalogURL, "released-catalog", "", "catalog URL for the released-schema comparison, for example "+secretfields.DefaultCatalogURL)
-	fs.StringVar(&o.connector, "connector", "", "connector repo name in the catalog (required with --released-catalog)")
-	fs.StringVar(&o.org, "org", "ConductorOne", "connector org in the catalog")
+	fs.StringVar(&o.registryURL, "registry", "", "registry API URL for the released-schema comparison, for example "+secretfields.DefaultRegistryURL)
+	fs.StringVar(&o.connector, "connector", "", "connector repo name in the registry (required with --registry)")
+	fs.StringVar(&o.org, "org", "ConductorOne", "connector org in the registry")
 	fs.StringVar(&o.format, "format", "", "github or text (default github when GITHUB_ACTIONS=true)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -96,20 +96,26 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer, cl
 		out.error(violationMessage(f))
 	}
 
-	if o.catalogURL != "" {
+	if o.registryURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		released, err := secretfields.FetchReleased(ctx, client, o.catalogURL, o.org, o.connector)
+		released, err := secretfields.FetchReleased(ctx, client, o.registryURL, o.org, o.connector)
 		cancel()
 		switch {
 		case errors.Is(err, secretfields.ErrNotReleased):
-			out.notice(fmt.Sprintf("%s is not in the catalog. No released schema to compare with.", o.connector))
+			out.notice(fmt.Sprintf("%s has no release in the registry. No released schema to compare with.", o.connector))
+		case errors.Is(err, secretfields.ErrNoReleasedSchema):
+			out.warning(fmt.Sprintf("%s has releases, but none of its channel versions has a config schema in the registry. "+
+				"The comparison with the released version is skipped. The other rules ran.", o.connector))
 		case err != nil:
 			out.warning(fmt.Sprintf("Cannot read the released schema: %v. The comparison with the released version is skipped. The other rules ran.", err))
 		default:
 			cfgs := make([]*secretfields.Configuration, 0, len(released))
+			versions := make([]string, 0, len(released))
 			for _, r := range released {
 				cfgs = append(cfgs, r.Config)
+				versions = append(versions, fmt.Sprintf("%s (%s)", r.Version, strings.Join(r.Channels, ", ")))
 			}
+			out.notice("Compared with released versions: " + strings.Join(versions, "; ") + ".")
 			for _, f := range secretfields.CompareReleased(cfgs, cfg) {
 				if f.Kind == secretfields.SecretRemoved {
 					failed = true
@@ -159,8 +165,8 @@ func (o options) validate() error {
 	if o.allowlistEnv != "" && o.allowlistFile != "" {
 		return errors.New("use --allowlist-env or --allowlist-file, not both")
 	}
-	if o.catalogURL != "" && o.connector == "" {
-		return errors.New("--connector is required with --released-catalog")
+	if o.registryURL != "" && o.connector == "" {
+		return errors.New("--connector is required with --registry")
 	}
 	return nil
 }

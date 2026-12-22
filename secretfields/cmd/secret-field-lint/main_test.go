@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -94,10 +93,10 @@ func TestBadAllowlistExitsTwo(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	p := writeSchema(t, violating)
 	for name, args := range map[string][]string{
-		"no schema":       {},
-		"bad mode":        {"--schema", p, "--mode", "strict"},
-		"catalog no name": {"--schema", p, "--released-catalog", "http://x"},
-		"two allowlists":  {"--schema", p, "--allowlist-env", "A", "--allowlist-file", "f"},
+		"no schema":        {},
+		"bad mode":         {"--schema", p, "--mode", "strict"},
+		"registry no name": {"--schema", p, "--registry", "http://x"},
+		"two allowlists":   {"--schema", p, "--allowlist-env", "A", "--allowlist-file", "f"},
 	} {
 		if code, _ := lint(t, nil, nil, args...); code != exitUsage {
 			t.Errorf("%s: code %d", name, code)
@@ -105,52 +104,73 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
-func catalog(t *testing.T, status int, schema string) *httptest.Server {
+// registry serves the registry API for baton-demo with one stable release.
+// status other than 200 is returned for every request.
+func registry(t *testing.T, status int, schema string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if status != http.StatusOK {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case status != http.StatusOK:
 			w.WriteHeader(status)
-			return
+		case r.URL.Path == "/connectors/ConductorOne/baton-demo":
+			_ = json.NewEncoder(w).Encode(map[string]any{"connector": map[string]any{"stable": "v1.0.0", "latest": "v1.0.0"}})
+		case r.URL.Path == "/connectors/ConductorOne/baton-demo/versions/v1.0.0":
+			_ = json.NewEncoder(w).Encode(map[string]any{"release": map[string]any{"configSchema": schema}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"connectors": map[string]any{"id": map[string]any{
-			"name": "baton-demo", "org": "ConductorOne",
-			"channels": map[string]any{"stable": map[string]any{"version": "v1.0.0", "configSchema": base64.StdEncoding.EncodeToString([]byte(schema))}},
-		}}})
 	}))
 }
 
 func TestReleasedComparison(t *testing.T) {
-	srv := catalog(t, http.StatusOK, `{"fields":[{"name":"db-host-token","isSecret":true,"stringField":{}},{"name":"api-token","stringField":{}}]}`)
+	// region does not match the name test, so only SecretRemoved can fail the run.
+	srv := registry(t, http.StatusOK, `{"fields":[{"name":"region","isSecret":true,"stringField":{}},{"name":"api-token","stringField":{}}]}`)
 	defer srv.Close()
-	p := writeSchema(t, `{"fields":[{"name":"db-host-token","stringField":{}},{"name":"api-token","isSecret":true,"stringField":{}}]}`)
-	code, out := lint(t, nil, srv.Client(), "--schema", p, "--mode", "warn", "--released-catalog", srv.URL, "--connector", "baton-demo")
+	p := writeSchema(t, `{"fields":[{"name":"region","stringField":{}},{"name":"api-token","isSecret":true,"stringField":{}}]}`)
+	code, out := lint(t, nil, srv.Client(), "--schema", p, "--mode", "warn", "--registry", srv.URL, "--connector", "baton-demo")
 	if code != exitOK {
 		t.Fatalf("warn code %d", code)
 	}
-	if !strings.Contains(out, `Field "db-host-token" is secret in the released version`) || !strings.Contains(out, `warning: Field "api-token" is plain text in the released version`) {
-		t.Fatalf("out %q", out)
+	for _, want := range []string{
+		`Field "region" is secret in the released version`,
+		`warning: Field "api-token" is plain text in the released version`,
+		"Compared with released versions: v1.0.0 (stable, latest).",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
 	}
-	code, _ = lint(t, nil, srv.Client(), "--schema", p, "--mode", "fail", "--released-catalog", srv.URL, "--connector", "baton-demo")
+	code, _ = lint(t, nil, srv.Client(), "--schema", p, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
 	if code != exitFindings {
 		t.Fatalf("fail code %d", code)
 	}
 }
 
-func TestCatalogFailureStillRunsRules(t *testing.T) {
-	srv := catalog(t, http.StatusBadGateway, "")
+func TestRegistryFailureStillRunsRules(t *testing.T) {
+	srv := registry(t, http.StatusForbidden, "")
 	defer srv.Close()
-	code, out := lint(t, nil, srv.Client(), "--schema", writeSchema(t, violating), "--mode", "fail", "--released-catalog", srv.URL, "--connector", "baton-demo")
+	code, out := lint(t, nil, srv.Client(), "--schema", writeSchema(t, violating), "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
 	if code != exitFindings || !strings.Contains(out, "comparison with the released version is skipped") {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }
 
-func TestNotInCatalog(t *testing.T) {
-	srv := catalog(t, http.StatusOK, `{"fields":[]}`)
+func TestNotReleased(t *testing.T) {
+	srv := registry(t, http.StatusOK, `{"fields":[]}`)
 	defer srv.Close()
 	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
-	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--released-catalog", srv.URL, "--connector", "baton-new")
-	if code != exitOK || !strings.Contains(out, "baton-new is not in the catalog") {
+	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-new")
+	if code != exitOK || !strings.Contains(out, "baton-new has no release in the registry") {
+		t.Fatalf("code %d out %q", code, out)
+	}
+}
+
+func TestNoReleasedSchema(t *testing.T) {
+	srv := registry(t, http.StatusOK, "")
+	defer srv.Close()
+	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
+	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
+	if code != exitOK || !strings.Contains(out, "none of its channel versions has a config schema") {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }

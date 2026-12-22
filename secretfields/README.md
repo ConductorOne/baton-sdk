@@ -59,9 +59,13 @@ The field description is never read.
 
 ### Released versions
 
-With `--released-catalog` and `--connector`, the lint also reads the config
-schema of each channel of the connector from the public C1 catalog
-(`https://dist.conductorone.com/api/v1/catalog/lambda`, no token) and compares:
+With `--registry` and `--connector`, the lint also reads the released config
+schemas of the connector from the public C1 connector registry
+(`https://dist.conductorone.com/api/v1`, no token). It reads the versions that
+the `stable`, `preview` and `latest` channels point at, from
+`/connectors/{org}/{name}` and `/connectors/{org}/{name}/versions/{version}`.
+The registry lists every released connector, not only the ones that C1 runs
+as lambdas. The lint compares:
 
 - A field that is secret in a release and plain text in the PR fails
   (`SecretRemoved`).
@@ -72,8 +76,13 @@ schema of each channel of the connector from the public C1 catalog
   text with a temporary allowlist entry until the step is ready.
 - A field that no release has follows the normal rule.
 
-If the catalog cannot be read, the lint shows a warning, skips only this
-comparison, and runs the other rules.
+The lint names the versions that it compared. It tries a registry request
+up to 3 times after a rate limit (HTTP 429), a server error or a network
+error, and follows `Retry-After` up to 5 seconds. If the registry still
+cannot be read, or if none of the channel versions has a
+config schema in the registry, the lint shows a warning, skips only this
+comparison, and runs the other rules. A connector that has no release gets a
+notice, and the normal rules apply.
 
 ## How to fix a finding
 
@@ -130,9 +139,9 @@ entries:
 | `--allowlist-env` | Name of the environment variable that holds the entries as a JSON array. |
 | `--allowlist-file` | Path to a file with the entries as a JSON array. |
 | `--mode` | `warn` (default): show findings, exit 0. `fail`: exit 1 when there is a finding. |
-| `--released-catalog` | Catalog URL for the released-version comparison. |
-| `--connector` | Connector repo name in the catalog. Required with `--released-catalog`. |
-| `--org` | Connector org in the catalog. Default `ConductorOne`. |
+| `--registry` | Registry API URL for the released-version comparison, `https://dist.conductorone.com/api/v1`. |
+| `--connector` | Connector repo name in the registry. Required with `--registry`. |
+| `--org` | Connector org in the registry. Default `ConductorOne`. |
 | `--format` | `github` (annotations, default when `GITHUB_ACTIONS=true`) or `text`. |
 
 An empty schema, invalid JSON, a schema without `fields`, or an invalid
