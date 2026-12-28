@@ -51,22 +51,15 @@ func TestAllowTypeChangeStopsSuppressing(t *testing.T) {
 	}
 }
 
-func TestAllowEmptyTypeSkipsTypeCheck(t *testing.T) {
-	r := Check(cfg(Field{Name: "api-key", Kind: KindStringMultiline}), []AllowEntry{{Field: "api-key", Reason: "x"}}, now)
-	if len(r.Allowlisted) != 1 || len(r.Violations) != 0 {
-		t.Fatalf("%+v", r)
-	}
-}
-
 func TestAllowStaleReasons(t *testing.T) {
 	c := cfg(
 		Field{Name: "now-secret-token", Kind: KindString, IsSecret: true},
 		Field{Name: "display-name", Kind: KindString},
 	)
 	allow := []AllowEntry{
-		{Field: "gone-token", Reason: "x"},
-		{Field: "now-secret-token", Reason: "x"},
-		{Field: "display-name", Reason: "x"},
+		{Field: "gone-token", Type: KindString, Reason: "x"},
+		{Field: "now-secret-token", Type: KindString, Reason: "x"},
+		{Field: "display-name", Type: KindString, Reason: "x"},
 	}
 	r := Check(c, allow, now)
 	want := map[string]StaleReason{"gone-token": StaleFieldMissing, "now-secret-token": StaleNowSecret, "display-name": StaleNotNeeded}
@@ -83,9 +76,9 @@ func TestAllowStaleReasons(t *testing.T) {
 func TestAllowExpiry(t *testing.T) {
 	c := cfg(Field{Name: "a-token", Kind: KindString}, Field{Name: "b-token", Kind: KindString}, Field{Name: "c-token", Kind: KindString})
 	allow := []AllowEntry{
-		{Field: "a-token", Reason: "x", Temporary: true, Expires: date("2027-01-09")},
-		{Field: "b-token", Reason: "x", Temporary: true, Expires: date("2027-01-10")},
-		{Field: "c-token", Reason: "x", Temporary: true, Expires: date("2027-03-01")},
+		{Field: "a-token", Type: KindString, Reason: "x", Temporary: true, Expires: date("2027-01-09")},
+		{Field: "b-token", Type: KindString, Reason: "x", Temporary: true, Expires: date("2027-01-10")},
+		{Field: "c-token", Type: KindString, Reason: "x", Temporary: true, Expires: date("2027-03-01")},
 	}
 	r := Check(c, allow, now)
 	if len(r.Expired) != 1 || r.Expired[0].Field != "a-token" {
@@ -111,11 +104,18 @@ func TestParseAllowlist(t *testing.T) {
 		t.Fatalf("empty: %+v, %v", got, err)
 	}
 	for name, in := range map[string]string{
-		"not json":          `{`,
-		"no field":          `[{"reason":"x"}]`,
-		"duplicate":         `[{"field":"a","reason":"x"},{"field":"a","reason":"y"}]`,
-		"temporary no date": `[{"field":"a","reason":"x","temporary":true}]`,
-		"bad date":          `[{"field":"a","reason":"x","expires":"31/03/2027"}]`,
+		"not json":           `{`,
+		"no field":           `[{"type":"string","reason":"x"}]`,
+		"duplicate":          `[{"field":"a","type":"string","reason":"x"},{"field":"a","type":"string","reason":"y"}]`,
+		"temporary no date":  `[{"field":"a","type":"string","reason":"x","temporary":true}]`,
+		"bad date":           `[{"field":"a","type":"string","reason":"x","expires":"31/03/2027"}]`,
+		"no type":            `[{"field":"a","reason":"x"}]`,
+		"unknown type":       `[{"field":"a","type":"String","reason":"x"}]`,
+		"type not coverable": `[{"field":"a","type":"string:file_upload","reason":"x"}]`,
+		"no reason":          `[{"field":"a","type":"string"}]`,
+		"blank reason":       `[{"field":"a","type":"string","reason":"  "}]`,
+		"unknown key":        `[{"field":"a","type":"string","reason":"x","expire":"2027-03-31"}]`,
+		"trailing data":      `[{"field":"a","type":"string","reason":"x"}] []`,
 	} {
 		if _, err := ParseAllowlist(in); err == nil {
 			t.Errorf("%s: want error", name)

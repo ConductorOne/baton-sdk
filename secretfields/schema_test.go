@@ -49,11 +49,24 @@ func TestParseConfigurationErrors(t *testing.T) {
 		"no fields":      `{"displayName":"x"}`,
 		"fields wrong":   `{"fields":{}}`,
 		"no name":        `{"fields":[{"stringField":{}}]}`,
-		"unknown type":   `{"fields":[{"name":"a","stringField":{"type":"STRING_FIELD_TYPE_NEW"}}]}`,
 		"secret is text": `{"fields":[{"name":"a","isSecret":"yes","stringField":{}}]}`,
 	} {
 		if _, err := ParseConfiguration([]byte(in)); err == nil {
 			t.Errorf("%s: want error", name)
 		}
+	}
+}
+
+func TestParseConfigurationUnknownStringType(t *testing.T) {
+	c, err := ParseConfiguration([]byte(`{"fields":[{"name":"client-secret","stringField":{"type":"STRING_FIELD_TYPE_NEW"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := c.Fields[0]
+	if f.Kind != KindString || f.UnknownStringType != "STRING_FIELD_TYPE_NEW" {
+		t.Fatalf("field = %+v", f)
+	}
+	if r := Check(c, nil, now); len(r.Violations) != 1 || r.Violations[0].Kind != UnmarkedCredential {
+		t.Fatalf("the name test must still apply: %+v", r)
 	}
 }

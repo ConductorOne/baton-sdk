@@ -57,6 +57,10 @@ The field description is never read.
 | String slice | Must not be secret: C1 stores slices as plain text. A credential-like name is also a finding. | `SecretSlice`, `CredentialSlice` |
 | Bool, int, resource, entitlement, grant | Skipped. | — |
 
+A string field type that this lint version does not know (for example, a
+type from a newer SDK) is checked as a plain string field, and the lint
+shows a warning.
+
 ### Released versions
 
 With `--registry` and `--connector`, the lint also reads the released config
@@ -75,6 +79,10 @@ as lambdas. The lint compares:
   dashboard tool. Plan that step before the release, or keep the field plain
   text with a temporary allowlist entry until the step is ready.
 - A field that no release has follows the normal rule.
+- A field is compared only when the secret flag has an effect on its type
+  in the release and in the PR: string (except `OAUTH2`), `FILE_UPLOAD` and
+  string map. String slices, `OAUTH2`, bool and int fields are not compared,
+  because C1 ignores the flag on them.
 
 The lint names the versions that it compared. It tries a registry request
 up to 3 times after a rate limit (HTTP 429), a server error or a network
@@ -82,7 +90,7 @@ error, and follows `Retry-After` up to 5 seconds. If the registry still
 cannot be read, or if none of the channel versions has a
 config schema in the registry, the lint shows a warning, skips only this
 comparison, and runs the other rules. A released version whose config schema
-the lint cannot read (for example, a string type from a newer SDK) gets its
+the lint cannot read gets its
 own warning, and the lint compares with the other versions.
 
 A connector that has no release gets a notice, and the normal rules apply.
@@ -124,11 +132,14 @@ entries:
     reason: Tenant identifier sent as a request header; not a credential.
 ```
 
+- `field`, `type` and `reason` are required. An entry can have only the
+  keys `field`, `type`, `reason`, `temporary` and `expires`. An unknown key
+  is an error, and the lint exits 2.
 - `type` is the field type when the entry was approved: `string`,
   `string:multiline`, `string:random`, `string:connector_derived_options`,
-  or `string_map`. If the field type changes, the entry no longer applies,
-  and the lint checks the field again on each run until the entry is
-  updated.
+  or `string_map`. Any other value is an error. If the field type changes,
+  the entry no longer applies, and the lint checks the field again on each
+  run until the entry is updated.
 - An entry covers only `UnmarkedCredential`. It never covers a file upload,
   a slice, or a field that was secret in a release.
 - `temporary: true` needs `expires: YYYY-MM-DD`. Use it only for a true

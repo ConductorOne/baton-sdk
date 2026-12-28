@@ -71,7 +71,7 @@ func Check(cfg *Configuration, allow []AllowEntry, now time.Time) Report {
 			continue
 		}
 		used[f.Name] = true
-		if entry.Type != "" && entry.Type != f.Kind {
+		if entry.Type != f.Kind {
 			r.Stale = append(r.Stale, StaleEntry{Entry: entry, Reason: StaleTypeChanged, FieldKind: f.Kind})
 			r.Violations = append(r.Violations, Finding{Field: f.Name, Kind: kind})
 			continue

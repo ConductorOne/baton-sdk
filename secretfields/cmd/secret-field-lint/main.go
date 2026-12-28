@@ -78,6 +78,12 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer, cl
 		out.error(fmt.Sprintf("The config schema is not valid: %v. No check took place.", err))
 		return exitUsage
 	}
+	for _, f := range cfg.Fields {
+		if f.UnknownStringType != "" {
+			out.warning(fmt.Sprintf("Field %q has the string field type %q, which this lint version does not know. "+
+				"The lint checks it as a plain string field. Update the lint version.", f.Name, f.UnknownStringType))
+		}
+	}
 
 	allowJSON, err := o.allowlistJSON(getenv)
 	if err != nil {

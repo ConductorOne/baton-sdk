@@ -203,7 +203,7 @@ func TestWrongRegistryURLWarns(t *testing.T) {
 func TestUnreadableReleaseKeepsOtherVersions(t *testing.T) {
 	srv := registryVersions(t, http.StatusOK, map[string]string{
 		"v1.0.0": `{"fields":[{"name":"region","isSecret":true,"stringField":{}}]}`,
-		"v1.1.0": `{"fields":[{"name":"x","stringField":{"type":"STRING_FIELD_TYPE_FROM_A_NEWER_SDK"}}]}`,
+		"v1.1.0": `{"fields":"x"}`,
 	}, "v1.0.0", "v1.1.0")
 	defer srv.Close()
 	p := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
@@ -228,6 +228,15 @@ func TestNoReadableReleaseWarns(t *testing.T) {
 	clean := writeSchema(t, `{"fields":[{"name":"region","stringField":{}}]}`)
 	code, out := lint(t, nil, srv.Client(), "--schema", clean, "--mode", "fail", "--registry", srv.URL, "--connector", "baton-demo")
 	if code != exitOK || !strings.Contains(out, "No released config schema could be read") {
+		t.Fatalf("code %d out %q", code, out)
+	}
+}
+
+func TestUnknownStringTypeWarnsAndChecks(t *testing.T) {
+	p := writeSchema(t, `{"fields":[{"name":"client-secret","stringField":{"type":"STRING_FIELD_TYPE_NEW"}}]}`)
+	code, out := lint(t, nil, nil, "--schema", p, "--mode", "fail")
+	if code != exitFindings || !strings.Contains(out, `"STRING_FIELD_TYPE_NEW", which this lint version does not know`) ||
+		!strings.Contains(out, `Field "client-secret" looks like a credential`) {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }

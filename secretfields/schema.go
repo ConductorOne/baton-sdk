@@ -13,12 +13,15 @@ type Configuration struct {
 	Fields []Field
 }
 
-// Field is one config field. Kind is a TypeLabel value.
+// Field is one config field. Kind is a TypeLabel value. UnknownStringType
+// holds a string field type that this version does not know. Such a field
+// gets KindString, so the name test still applies.
 type Field struct {
-	Name     string
-	IsSecret bool
-	IsOps    bool
-	Kind     string
+	Name              string
+	IsSecret          bool
+	IsOps             bool
+	Kind              string
+	UnknownStringType string
 }
 
 // Type labels. An allowlist entry records one of these in its type field.
@@ -35,6 +38,25 @@ const (
 	KindInt                  = "int"
 	KindOther                = "other"
 )
+
+// allowKinds are the type labels that an allowlist entry can record: the
+// kinds that can give UnmarkedCredential.
+var allowKinds = map[string]struct{}{
+	KindString: {}, KindStringMultiline: {}, KindStringRandom: {},
+	KindStringDerivedOptions: {}, KindStringMap: {},
+}
+
+// SecretFlagHasEffect reports whether C1 stores a field of this kind
+// differently when it is secret. C1 ignores the flag on string slices and
+// OAuth2 fields, and bool, int and other fields cannot hold a credential.
+func SecretFlagHasEffect(kind string) bool {
+	switch kind {
+	case KindString, KindStringMultiline, KindStringRandom, KindStringDerivedOptions,
+		KindStringFileUpload, KindStringMap:
+		return true
+	}
+	return false
+}
 
 var stringTypeKinds = map[string]string{
 	"":                                            KindString,
@@ -103,7 +125,8 @@ func parseField(raw map[string]json.RawMessage) (Field, error) {
 		}
 		kind, ok := stringTypeKinds[sf.Type]
 		if !ok {
-			return f, fmt.Errorf("field %q has an unknown string field type %q", f.Name, sf.Type)
+			kind = KindString
+			f.UnknownStringType = sf.Type
 		}
 		f.Kind = kind
 	case has(raw, "stringSliceField", "string_slice_field"):

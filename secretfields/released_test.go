@@ -36,6 +36,24 @@ func TestCompareReleased(t *testing.T) {
 	}
 }
 
+func TestCompareReleasedSkipsKindsWhereSecretHasNoEffect(t *testing.T) {
+	released := []*Configuration{cfg(
+		Field{Name: "api-tokens", Kind: KindStringSlice, IsSecret: true},
+		Field{Name: "oauth", Kind: KindStringOAuth2, IsSecret: true},
+		Field{Name: "legacy-token", Kind: KindStringSlice, IsSecret: true},
+		Field{Name: "client-secret", Kind: KindStringOAuth2},
+	)}
+	current := cfg(
+		Field{Name: "api-tokens", Kind: KindStringSlice},
+		Field{Name: "oauth", Kind: KindStringOAuth2},
+		Field{Name: "legacy-token", Kind: KindString},
+		Field{Name: "client-secret", Kind: KindString, IsSecret: true},
+	)
+	if got := CompareReleased(released, current); len(got) != 0 {
+		t.Fatalf("got %+v, want no finding", got)
+	}
+}
+
 // registryServer serves the connector and version routes of the registry
 // API. A path that is not in routes gets HTTP 404.
 func registryServer(t *testing.T, routes map[string]any) *httptest.Server {
@@ -213,7 +231,7 @@ func TestFetchReleasedKeepsVersionsThatParse(t *testing.T) {
 	srv := registryServer(t, map[string]any{
 		demo:                      connector("v1.0.0", "", "v1.1.0"),
 		demo + "/versions/v1.0.0": release(`{"fields":[{"name":"api-token","isSecret":true,"stringField":{}}]}`),
-		demo + "/versions/v1.1.0": release(`{"fields":[{"name":"x","stringField":{"type":"STRING_FIELD_TYPE_FROM_A_NEWER_SDK"}}]}`),
+		demo + "/versions/v1.1.0": release(`{"fields":"x"}`),
 	})
 	defer srv.Close()
 	got, err := FetchReleased(context.Background(), srv.Client(), srv.URL, "ConductorOne", "baton-demo")

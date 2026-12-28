@@ -5,14 +5,15 @@ import "sort"
 // CompareReleased compares the current schema with the released schemas of
 // the same connector. A field that is secret in any release and plain text
 // now gives SecretRemoved. A field that is plain text in any release and
-// secret now gives BecameSecret. Ops fields and fields that no release has
-// are not compared.
+// secret now gives BecameSecret. A field is compared only when the secret flag
+// has an effect on its kind in the release and now (SecretFlagHasEffect). Ops
+// fields and fields that no release has are not compared.
 func CompareReleased(released []*Configuration, current *Configuration) []Finding {
 	releasedSecret := map[string]bool{}
 	releasedPlain := map[string]bool{}
 	for _, cfg := range released {
 		for _, f := range cfg.Fields {
-			if f.IsOps {
+			if f.IsOps || !SecretFlagHasEffect(f.Kind) {
 				continue
 			}
 			if f.IsSecret {
@@ -24,7 +25,7 @@ func CompareReleased(released []*Configuration, current *Configuration) []Findin
 	}
 	var out []Finding
 	for _, f := range current.Fields {
-		if f.IsOps {
+		if f.IsOps || !SecretFlagHasEffect(f.Kind) {
 			continue
 		}
 		switch {
