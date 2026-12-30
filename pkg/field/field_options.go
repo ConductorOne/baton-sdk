@@ -184,6 +184,12 @@ func WithPersistent(value bool) fieldOption {
 
 // WithIsSecret sets the field to be secret, causing the values to be obscured in the GUI.
 // This is meant for fields that contain sensitive information, such as passwords or API keys.
+//
+// A field whose name looks like a credential (for example client-secret,
+// api-key, or connection-string) and every file upload field must be secret.
+// String slice fields cannot be secret. The secret-field-lint check in connector
+// CI enforces this; the rules and the allowlist steps are in
+// https://github.com/conductorone/baton-sdk/blob/main/secretfields/README.md.
 func WithIsSecret(value bool) fieldOption {
 	return func(o SchemaField) SchemaField {
 		o.Secret = value
