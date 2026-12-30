@@ -1,4 +1,3 @@
-VERSION := $(shell git describe --tags)
 GOOS = $(shell go env GOOS)
 GOARCH = $(shell go env GOARCH)
 BUILD_DIR = dist/${GOOS}_${GOARCH}
@@ -41,7 +40,7 @@ add-dep: ## Tidy Go dependencies after adding one.
 	go mod tidy -v
 
 .PHONY: vulnfix
-vulnfix: ## Bump dependencies for vulnerabilities reachable from this module (what the weekly govulncheck workflow runs).
+vulnfix: ## Bump dependencies locally for vulnerabilities reachable from this module.
 	scripts/govulncheck-fix.sh
 
 .PHONY: protogen
@@ -357,8 +356,3 @@ formal-occult-check: ## Run the Occult host suite (needs ../occult and Go 1.26).
 
 .PHONY: formal-check
 formal-check: formal-walker-sweep formal-graph-sweep formal-graph-bakeoff formal-occult-check ## Run every formal-track sweep and suite.
-
-.PHONY: pkg/sdk/version.go
-pkg/sdk/version.go:
-	echo $(VERSION)
-	echo "package sdk\n\nconst Version = \"$(VERSION)\"" > $@

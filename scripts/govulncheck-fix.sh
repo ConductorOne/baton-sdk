@@ -237,7 +237,7 @@ advisories() {
     echo
   fi
   echo "---"
-  echo "Produced by \`scripts/govulncheck-fix.sh\` (symbol-level findings only). The weekly run refreshes this pull request while a dependency or go directive bump is needed and closes it when no bump is needed, even if unfixable findings remain."
+  echo "Produced by \`scripts/govulncheck-fix.sh\` (symbol-level findings only). This local command updates dependencies; the weekly workflow only reports findings."
 } > "$body"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

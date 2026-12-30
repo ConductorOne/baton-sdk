@@ -37,6 +37,17 @@ The `baton-sdk` is a collection of libraries and helpers to help you work with u
 
 See the [example](https://github.com/ConductorOne/baton-demo) for more details.
 
+`sdk.Version` is a string variable initialized from the SDK dependency's Go build
+information, including vendored builds and commit pseudo-versions. Same-module
+versioned replacements report the replacement version. Forks, local replacements,
+SDK tests, and builds without SDK module information report `v0.0.0-dev`.
+This identifies the selected module version, not verified source bytes.
+
+The weekly and manually dispatched `govulncheck` workflow reports reachable
+vulnerabilities in its run summary without changing the repository. Dependency
+fixes come from GitHub security updates; Go toolchain fixes require a manual
+`go` directive update.
+
 ## Trying it out: Find all GitHub repo admins
 
 Baton can be installed via Homebrew:

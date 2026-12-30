@@ -4,10 +4,8 @@ Runs the script with stubbed `govulncheck`, `go` and `git` on PATH, so each
 branch is exercised without a scan or a module download: a clean scan,
 report-only findings, several fixes resolved in one `go get`, semver ordering
 of fixed versions, standard-library findings raising the go directive, the
-companion retry after a build failure, the downgrade guard, and the
-workflow's checkout and close-out conditions. Standard library
-only; run with `python3 scripts/govulncheck_fix_test.py`. The govulncheck
-workflow runs it before each scan; it is not part of the pull request CI.
+companion retry after a build failure, and the downgrade guard. Standard library
+only; run with `python3 scripts/govulncheck_fix_test.py`.
 """
 import json
 import os
@@ -230,14 +228,14 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("changed=false", (root / "outputs").read_text())
 
-    def test_workflow_scans_main_and_closes_when_nothing_is_needed(self):
+    def test_workflow_only_reports(self):
         workflow = WORKFLOW.read_text()
         checkout = workflow.split("- name: Checkout code", 1)[1].split("- name:", 1)[0]
-        close = workflow.split("- name: Close a stale fix pull request", 1)[1]
-        self.assertIn("ref: main", checkout)
-        # The scan and publish jobs run on separate runners; the close step in
-        # publish keys on the scan job's output.
-        self.assertIn("if: needs.scan.outputs.needed == 'false'", close)
+        self.assertIn("ref: ${{ github.sha }}", checkout)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', workflow)
+        self.assertNotIn("publish:", workflow)
+        self.assertNotIn("govulncheck-fix.sh", workflow)
+        self.assertNotIn("secrets.", workflow)
 
 
 if __name__ == "__main__":
