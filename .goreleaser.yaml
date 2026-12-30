@@ -86,17 +86,6 @@ checksum:
     - linux-archive
     - darwin-archive
     - windows-archive
-brews:
-  - skip_upload: auto
-    repository:
-      owner: conductorone
-      name: homebrew-baton
-    directory: Formula
-    homepage: https://conductorone.com
-    test: |
-      system "#{bin}/baton -v"
-    install: |-
-      bin.install "baton"
 changelog:
   filters:
     exclude:

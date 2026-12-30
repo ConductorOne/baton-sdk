@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	storage_v3 "github.com/conductorone/baton-sdk/pb/c1/storage/v3"
 	"github.com/conductorone/baton-sdk/pkg/bid"
 	"github.com/conductorone/baton-sdk/pkg/dotc1z"
@@ -735,15 +734,11 @@ func (s *syncer) Sync(ctx context.Context) error {
 	}
 
 	if resp.GetSdkVersion() != "" {
-		sdkVersion, err := semver.NewVersion(resp.GetSdkVersion())
+		supported, err := supportsActiveSyncID(resp.GetSdkVersion())
 		if err != nil {
 			l.Warn("error parsing sdk version", zap.String("sdk_version", resp.GetSdkVersion()), zap.Error(err))
 		} else {
-			supportsActiveSyncId, err := semver.NewConstraint(">= 0.4.3")
-			if err != nil {
-				return fmt.Errorf("error parsing sdk version %s: %w", resp.GetSdkVersion(), err)
-			}
-			s.injectSyncIDAnnotation = supportsActiveSyncId.Check(sdkVersion)
+			s.injectSyncIDAnnotation = supported
 		}
 	}
 

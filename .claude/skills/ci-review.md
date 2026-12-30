@@ -131,10 +131,10 @@ surface without a coordinated major-version plan.
 
 ## Versioning And Communication
 
-Versions are chosen at tag time, not in the PR. Do not ask for a change to
-`pkg/sdk/version.go` (the release workflow
-`.github/workflows/update-hardcoded-version.yaml` writes it from the tag; a PR that edits
-it by hand is wrong and should be flagged), do not ask the PR to name a version or bump, and
+Versions are chosen at tag time, not in the PR. Releases use the job's own token.
+The formula is published centrally by baton-admin's Homebrew job. `sdk.Version`
+comes from Go build information and is not committed after a release.
+Do not ask the PR to name a version or bump, and
 do not comment on which bump a change needs. A breaking change must say so in the PR body;
 that is the author's whole versioning obligation.
 

@@ -39,7 +39,6 @@ class ReleaseWorkflowsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.release = workflow("release.yaml")
-        cls.update = workflow("update-hardcoded-version.yaml")
         cls.goreleaser = yaml_document(ROOT / ".goreleaser.yaml")
 
     def test_fleet_tag_matrix(self):
@@ -61,12 +60,15 @@ class ReleaseWorkflowsTests(unittest.TestCase):
         for deleted in ("true", "", "false"):
             self.assertEqual(run(command, ROOT, DELETED=deleted).returncode == 0, deleted == "false")
 
-    def assert_workflow_contract(self, release, update, goreleaser):
+    def assert_workflow_contract(self, release, goreleaser):
         self.assertEqual(goreleaser["release"]["prerelease"], "auto")
-        self.assertEqual(goreleaser["brews"][0]["skip_upload"], "auto")
+        self.assertNotIn("brews", goreleaser)
+        self.assertEqual(goreleaser["release"]["ids"], ["linux-archive", "darwin-archive", "windows-archive"])
+        self.assertFalse((ROOT / ".github/workflows/update-hardcoded-version.yaml").exists())
         self.assertEqual(release["on"], {"push": {"tags": ["v*"]}})
         self.assertEqual(release["permissions"], {"contents": "read"})
         self.assertEqual(release["jobs"]["release"]["needs"], "validate-tag")
+        self.assertEqual(release["jobs"]["release"]["permissions"], {"contents": "write"})
         validation = release["jobs"]["validate-tag"]
         self.assertNotIn("secrets.", json.dumps(validation))
         self.assertNotIn("permissions", validation)
@@ -83,51 +85,61 @@ class ReleaseWorkflowsTests(unittest.TestCase):
         for item in steps[:steps.index(check) + 1]:
             self.assertNotIn("secrets.", json.dumps(item))
         self.assertLess(steps.index(check), steps.index(step(release, "Import Keychain Certs", "release")))
-        token = step(release, "Mint baton-ci app token", "release")
-        self.assertEqual(token["with"]["repositories"].split(), ["baton-sdk", "homebrew-baton"])
-        self.assertEqual({key: value for key, value in token["with"].items() if key.startswith("permission-")},
-                         {"permission-contents": "write"})
         releaser = step(release, "Run GoReleaser", "release")
-        self.assertEqual(steps[steps.index(token) + 1], releaser)
+        self.assertEqual(releaser["env"]["GITHUB_TOKEN"], "${{ github.token }}")
         self.assertEqual(releaser["env"]["GORELEASER_CURRENT_TAG"], "${{ github.ref_name }}")
-        self.assertEqual(update["on"], {"release": {"types": ["published"]}})
-        self.assertEqual(update["permissions"], {"contents": "read"})
-        self.assertEqual(update["jobs"]["update-sdk-version"]["if"], "github.event.release.prerelease == false")
-        update_steps = update["jobs"]["update-sdk-version"]["steps"]
-        prepare = step(update, "Prepare SDK version", "update-sdk-version")
-        update_token = step(update, "Mint baton-ci app token", "update-sdk-version")
-        self.assertLess(update_steps.index(prepare), update_steps.index(update_token))
-        self.assertEqual(update_token["with"]["repositories"], "baton-sdk")
-        self.assertEqual(update_token["with"]["permission-contents"], "write")
-        for document, jobs in ((release, release["jobs"]), (update, update["jobs"]),
-                               (workflow("govulncheck.yaml"), ["publish"])):
+        self.assertNotIn("create-github-app-token", json.dumps(release))
+        scan = workflow("govulncheck.yaml")
+        self.assertEqual(scan["on"], {"schedule": [{"cron": "0 9 * * 3"}], "workflow_dispatch": None})
+        self.assertEqual(scan["permissions"], {"contents": "read"})
+        self.assertEqual(list(scan["jobs"]), ["scan", "notify-failure"])
+        self.assertEqual(step(scan, "Checkout code", "scan")["with"],
+                         {"ref": "${{ github.sha }}", "persist-credentials": False})
+        self.assertNotIn("secrets.", json.dumps(scan["jobs"]["scan"]))
+        notification = scan["jobs"]["notify-failure"]
+        self.assertEqual(notification["needs"], "scan")
+        self.assertEqual(notification["if"], "failure()")
+        self.assertEqual(notification["permissions"], {})
+        self.assertEqual(len(notification["steps"]), 1)
+        send = notification["steps"][0]
+        self.assertEqual(send["uses"], "masci/datadog@aadd4fb98a29438db71fae50c698cad8bc782ad3")
+        self.assertEqual(send["with"]["api-key"], "${{ secrets.DATADOG_API_KEY }}")
+        self.assertEqual(send["with"]["api-url"], "https://us3.datadoghq.com/")
+        self.assertNotIn("needs.scan.outputs", json.dumps(notification))
+        self.assertEqual(json.dumps(notification).count("secrets."), 1)
+        event = json.loads(subprocess.check_output(
+            ["yq", "."], input=send["with"]["events"], text=True))[0]
+        self.assertEqual(event["alert_type"], "error")
+        self.assertEqual(event["title"], "Baton SDK Vulnerability Scan Failed")
+        self.assertEqual(event["host"], "${{ github.repository_owner }}")
+        self.assertEqual(event["tags"], ["github_repository:${{ github.repository }}", "github_workflow:baton-sdk-govulncheck"])
+        self.assertIn("${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", event["text"])
+        self.assertIn("**Repository:** `${{ github.repository }}`", event["text"])
+        self.assertIn("**Workflow:** `${{ github.workflow }}`", event["text"])
+        self.assertNotIn("govulncheck-fix.sh", json.dumps(scan))
+        for document, jobs in ((release, release["jobs"]), (scan, scan["jobs"])):
             for job in jobs:
                 for item in document["jobs"][job]["steps"]:
                     if "uses" in item:
                         self.assertRegex(item["uses"], r"@[0-9a-f]{40}$")
 
     def test_workflow_contract(self):
-        self.assert_workflow_contract(self.release, self.update, self.goreleaser)
-        for mutation in ("job dependency", "checkout token", "tag binding", "prerelease", "permissions",
-                         "release prerelease", "formula prerelease"):
-            release, update, goreleaser = (copy.deepcopy(document)
-                                          for document in (self.release, self.update, self.goreleaser))
+        self.assert_workflow_contract(self.release, self.goreleaser)
+        for mutation in ("job dependency", "checkout token", "tag binding", "permissions", "release prerelease"):
+            release, goreleaser = (copy.deepcopy(document)
+                                  for document in (self.release, self.goreleaser))
             if mutation == "job dependency":
                 release["jobs"]["release"]["needs"] = "other"
             elif mutation == "checkout token":
                 step(release, "Checkout code", "release")["with"]["token"] = "app-token"
             elif mutation == "tag binding":
                 del step(release, "Run GoReleaser", "release")["env"]["GORELEASER_CURRENT_TAG"]
-            elif mutation == "prerelease":
-                update["jobs"]["update-sdk-version"]["if"] = "true"
             elif mutation == "release prerelease":
                 del goreleaser["release"]["prerelease"]
-            elif mutation == "formula prerelease":
-                del goreleaser["brews"][0]["skip_upload"]
             else:
                 release["permissions"]["contents"] = "write"
             with self.subTest(mutation=mutation), self.assertRaises((AssertionError, KeyError)):
-                self.assert_workflow_contract(release, update, goreleaser)
+                self.assert_workflow_contract(release, goreleaser)
 
     def test_checkout_commit_and_annotated_tag(self):
         command = step(self.release, "Verify release checkout", "release")["run"]
@@ -176,59 +188,20 @@ class ReleaseWorkflowsTests(unittest.TestCase):
                 metadata = json.loads((root / "dist/metadata.json").read_text())
                 self.assertEqual(metadata["tag"], tag)
 
-    def test_final_release_membership(self):
-        command = step(self.update, "Validate final release", "update-sdk-version")["run"]
-        with tempfile.TemporaryDirectory() as temp:
-            binary = Path(temp) / "gh"
-            binary.write_text('''#!/usr/bin/env bash
-set -eu
-printf '%s\n' "$*" >> "$CALLS"
-if [[ "$2" == */commits/* ]]; then
-  printf '%s\n' "$COMMIT"
-else
-  printf '%s\n' "$COMPARISON"
-fi
-exit "$API_EXIT"
-''')
-            binary.chmod(0o755)
-            for tag, commit, body, api_exit, expected in (
-                    ("v1.2.3", "a" * 40, '{"status":"behind","ahead_by":0}', "0", True),
-                    ("v1.2.3+build-x", "a" * 40, '{"status":"identical","ahead_by":0}', "0", True),
-                    ("v1.2.3", "a" * 40, '{"status":"ahead","ahead_by":1}', "0", False),
-                    ("v1.2.3", "a" * 40, '{"status":"diverged","ahead_by":1}', "0", False),
-                    ("v1.2.3", "a" * 40, '{"status":"behind","ahead_by":"0"}', "0", False),
-                    ("v1.2.3", "a" * 40, '', "0", False),
-                    ("v1.2.3", "a" * 40, '{}', "0", False),
-                    ("v1.2.3", "a" * 40, '{"status":"behind","ahead_by":0}', "1", False),
-                    ("v1.2.3", "null", '{}', "0", False),
-                    ("v01.2.3", "a" * 40, '{}', "0", False),
-                    ("v1.2.3-rc.1", "a" * 40, '{}', "0", False),
-                    ('v1.2.3"; exit 0', "a" * 40, '{}', "0", False)):
-                result = run(command, temp, TAG=tag, PATH=f"{temp}:{os.environ['PATH']}",
-                             GITHUB_REPOSITORY="example/sdk", GH_TOKEN="fixture", COMMIT=commit,
-                             COMPARISON=body, API_EXIT=api_exit, CALLS=str(Path(temp) / "calls"))
-                self.assertEqual(result.returncode == 0, expected, (tag, body, result.stdout + result.stderr))
-
-    def test_version_update_is_monotonic(self):
-        command = step(self.update, "Prepare SDK version", "update-sdk-version")["run"]
+    def test_scan_report(self):
+        command = step(workflow("govulncheck.yaml"), "Report reachable vulnerabilities", "scan")["run"]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            path = root / "pkg/sdk/version.go"
-            path.parent.mkdir(parents=True)
-            output = root / "output"
-            for current, tag, changed, succeeds in (
-                    ("v1.2.3", "v1.2.4", True, True), ("v1.2.3", "v1.10.0", True, True),
-                    ("v1.10.0", "v1.2.3", False, True), ("v1.2.3", "v1.2.3", False, True),
-                    ("v1.2.3", "v1.2.3+build", False, True), ("v1.2.3", "v1.2.4+build-x", True, True),
-                    ("v1.2.3", "v1.2.4-rc.1", False, False), ("v1.2.3", "v01.2.4", False, False),
-                    ("bad", "v1.2.4", False, False)):
-                before = f'package sdk\n\nconst Version = "{current}"\n'
-                path.write_text(before)
-                output.unlink(missing_ok=True)
-                result = run(command, root, TAG=tag, GITHUB_OUTPUT=str(output))
-                self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
-                self.assertEqual(output.exists(), changed)
-                self.assertEqual(path.read_text(), f'package sdk\n\nconst Version = "{tag}"\n' if changed else before)
+            scanner = root / "govulncheck"
+            scanner.write_text('#!/bin/sh\necho "reachable finding, Go fix, and unfixed finding"\nexit "$SCAN_STATUS"\n')
+            scanner.chmod(0o755)
+            for status in (0, 3, 1):
+                summary = root / f"summary-{status}.md"
+                result = run(command, root, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp,
+                             GITHUB_STEP_SUMMARY=str(summary), SCAN_STATUS=str(status))
+                self.assertEqual(result.returncode == 0, status == 0, result.stdout + result.stderr)
+                self.assertIn("reachable finding, Go fix, and unfixed finding", summary.read_text())
+                self.assertIn("manual go directive update", summary.read_text())
 
     @unittest.skipUnless(os.environ.get("SDK_SNAPSHOT_DIST"), "Set SDK_SNAPSHOT_DIST to inspect the SDK snapshot")
     def test_snapshot_archive_names_and_contents(self):
@@ -250,31 +223,6 @@ exit "$API_EXIT"
             else:
                 with tarfile.open(dist / name) as archive:
                     self.assertEqual(archive.getnames(), contents)
-
-    def test_version_push_refuses_concurrent_main_update(self):
-        prepare = step(self.update, "Prepare SDK version", "update-sdk-version")["run"]
-        commit = step(self.update, "Commit SDK version", "update-sdk-version")["run"]
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            origin, first, second = (root / name for name in ("origin", "first", "second"))
-            git(root, "init", "--bare", "-q", "--initial-branch=main", str(origin))
-            git(root, "clone", "-q", str(origin), str(first))
-            git(first, "config", "user.name", "Fixture")
-            git(first, "config", "user.email", "fixture@example.com")
-            path = first / "pkg/sdk/version.go"
-            path.parent.mkdir(parents=True)
-            path.write_text('package sdk\n\nconst Version = "v1.2.3"\n')
-            git(first, "add", ".")
-            git(first, "commit", "-qm", "initial")
-            git(first, "push", "-q", "origin", "main")
-            git(root, "clone", "-q", str(origin), str(second))
-            for directory, tag in ((first, "v1.2.4"), (second, "v1.2.5")):
-                self.assertEqual(run(prepare, directory, TAG=tag, GITHUB_OUTPUT=str(root / "output")).returncode, 0)
-            self.assertEqual(run(commit, first, TAG="v1.2.4", GH_TOKEN="fixture").returncode, 0)
-            result = run(commit, second, TAG="v1.2.5", GH_TOKEN="fixture")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("rejected", result.stderr)
-            self.assertIn('"v1.2.4"', git(origin, "show", "main:pkg/sdk/version.go"))
 
 
 if __name__ == "__main__":
