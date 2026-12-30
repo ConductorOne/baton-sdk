@@ -47,7 +47,8 @@ versioned builds, including pseudo-versions, use semantic ordering against
 `v0.4.3`.
 
 The weekly and manually dispatched `govulncheck` workflow reports reachable
-vulnerabilities in its run summary without changing the repository. Dependency
+vulnerabilities in its run summary without changing the repository. Findings or
+scan errors fail the run; a separate job sends a Datadog error event. Dependency
 fixes come from GitHub security updates; Go toolchain fixes require a manual
 `go` directive update.
 

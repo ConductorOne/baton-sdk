@@ -48,4 +48,34 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           cat "$report"
-          test "$status" -eq 0 || test "$status" -eq 3
+          test "$status" -eq 0
+
+  notify-failure:
+    needs: scan
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Send Datadog event on failure
+        uses: masci/datadog@93a16378298f4e1980f13f6b412c0b8e66b96185 # v1
+        with:
+          api-key: ${{ secrets.DATADOG_API_KEY }}
+          api-url: https://us3.datadoghq.com/
+          events: |
+            - title: "baton-sdk vulnerability scan failed"
+              text: |
+                %%%
+                # baton-sdk vulnerability scan failed
+                Reachable vulnerabilities were found, or the scan could not complete.
+                [View Workflow Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+                ## Details
+                * **Repository:** `${{ github.repository }}`
+                * **Workflow:** `${{ github.workflow }}`
+                * **Action Run ID:** `${{ github.run_id }}`
+                %%%
+              alert_type: "error"
+              host: ${{ github.repository_owner }}
+              tags:
+                - "github_repository:${{ github.repository }}"
+                - "github_workflow:govulncheck"

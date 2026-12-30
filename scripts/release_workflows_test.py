@@ -92,10 +92,28 @@ class ReleaseWorkflowsTests(unittest.TestCase):
         scan = workflow("govulncheck.yaml")
         self.assertEqual(scan["on"], {"schedule": [{"cron": "0 9 * * 3"}], "workflow_dispatch": None})
         self.assertEqual(scan["permissions"], {"contents": "read"})
-        self.assertEqual(list(scan["jobs"]), ["scan"])
+        self.assertEqual(list(scan["jobs"]), ["scan", "notify-failure"])
         self.assertEqual(step(scan, "Checkout code", "scan")["with"],
                          {"ref": "${{ github.sha }}", "persist-credentials": False})
-        self.assertNotIn("secrets.", json.dumps(scan))
+        self.assertNotIn("secrets.", json.dumps(scan["jobs"]["scan"]))
+        notification = scan["jobs"]["notify-failure"]
+        self.assertEqual(notification["needs"], "scan")
+        self.assertEqual(notification["if"], "failure()")
+        self.assertEqual(notification["permissions"], {})
+        self.assertEqual(len(notification["steps"]), 1)
+        send = notification["steps"][0]
+        self.assertEqual(send["uses"], "masci/datadog@93a16378298f4e1980f13f6b412c0b8e66b96185")
+        self.assertEqual(send["with"]["api-key"], "${{ secrets.DATADOG_API_KEY }}")
+        self.assertEqual(send["with"]["api-url"], "https://us3.datadoghq.com/")
+        self.assertNotIn("needs.scan.outputs", json.dumps(notification))
+        self.assertEqual(json.dumps(notification).count("secrets."), 1)
+        event = json.loads(subprocess.check_output(
+            ["yq", "."], input=send["with"]["events"], text=True))[0]
+        self.assertEqual(event["alert_type"], "error")
+        self.assertEqual(event["tags"], ["github_repository:${{ github.repository }}", "github_workflow:govulncheck"])
+        self.assertIn("${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", event["text"])
+        self.assertIn("**Repository:** `${{ github.repository }}`", event["text"])
+        self.assertIn("**Workflow:** `${{ github.workflow }}`", event["text"])
         self.assertNotIn("govulncheck-fix.sh", json.dumps(scan))
         for document, jobs in ((release, release["jobs"]), (scan, scan["jobs"])):
             for job in jobs:
@@ -179,7 +197,7 @@ class ReleaseWorkflowsTests(unittest.TestCase):
                 summary = root / f"summary-{status}.md"
                 result = run(command, root, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp,
                              GITHUB_STEP_SUMMARY=str(summary), SCAN_STATUS=str(status))
-                self.assertEqual(result.returncode == 0, status in (0, 3), result.stdout + result.stderr)
+                self.assertEqual(result.returncode == 0, status == 0, result.stdout + result.stderr)
                 self.assertIn("reachable finding, Go fix, and unfixed finding", summary.read_text())
                 self.assertIn("manual go directive update", summary.read_text())
 

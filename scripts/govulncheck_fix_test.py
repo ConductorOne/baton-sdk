@@ -228,14 +228,15 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("changed=false", (root / "outputs").read_text())
 
-    def test_workflow_only_reports(self):
+    def test_workflow_reports_without_repository_writes(self):
         workflow = WORKFLOW.read_text()
         checkout = workflow.split("- name: Checkout code", 1)[1].split("- name:", 1)[0]
         self.assertIn("ref: ${{ github.sha }}", checkout)
         self.assertIn('>> "$GITHUB_STEP_SUMMARY"', workflow)
         self.assertNotIn("publish:", workflow)
         self.assertNotIn("govulncheck-fix.sh", workflow)
-        self.assertNotIn("secrets.", workflow)
+        scan = workflow.split("\n  notify-failure:", 1)[0]
+        self.assertNotIn("secrets.", scan)
 
 
 if __name__ == "__main__":

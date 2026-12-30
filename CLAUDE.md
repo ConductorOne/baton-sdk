@@ -35,7 +35,7 @@ go test -v -run TestName ./path/to/package
 make update-deps
 
 # Bump only the dependencies with vulnerabilities reachable from this module
-# Local helper; the weekly scan is a read-only report. GitHub security updates open PRs.
+# Local helper; weekly read-only scans fail on findings/errors and notify Datadog. GitHub security updates open PRs.
 make vulnfix
 
 # Generate protobuf code
