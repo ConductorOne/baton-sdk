@@ -102,7 +102,7 @@ class ReleaseWorkflowsTests(unittest.TestCase):
         self.assertEqual(notification["permissions"], {})
         self.assertEqual(len(notification["steps"]), 1)
         send = notification["steps"][0]
-        self.assertEqual(send["uses"], "masci/datadog@93a16378298f4e1980f13f6b412c0b8e66b96185")
+        self.assertEqual(send["uses"], "masci/datadog@aadd4fb98a29438db71fae50c698cad8bc782ad3")
         self.assertEqual(send["with"]["api-key"], "${{ secrets.DATADOG_API_KEY }}")
         self.assertEqual(send["with"]["api-url"], "https://us3.datadoghq.com/")
         self.assertNotIn("needs.scan.outputs", json.dumps(notification))
@@ -110,7 +110,9 @@ class ReleaseWorkflowsTests(unittest.TestCase):
         event = json.loads(subprocess.check_output(
             ["yq", "."], input=send["with"]["events"], text=True))[0]
         self.assertEqual(event["alert_type"], "error")
-        self.assertEqual(event["tags"], ["github_repository:${{ github.repository }}", "github_workflow:govulncheck"])
+        self.assertEqual(event["title"], "Baton SDK Vulnerability Scan Failed")
+        self.assertEqual(event["host"], "${{ github.repository_owner }}")
+        self.assertEqual(event["tags"], ["github_repository:${{ github.repository }}", "github_workflow:baton-sdk-govulncheck"])
         self.assertIn("${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", event["text"])
         self.assertIn("**Repository:** `${{ github.repository }}`", event["text"])
         self.assertIn("**Workflow:** `${{ github.workflow }}`", event["text"])
