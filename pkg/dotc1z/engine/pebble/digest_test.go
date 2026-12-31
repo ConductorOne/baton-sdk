@@ -1115,7 +1115,7 @@ func TestHashIndexIsHashOrdered(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer iter.Close()
-	var prev uint16
+	var prev digestHashPrefix
 	havePrev := false
 	count := 0
 	for iter.First(); iter.Valid(); iter.Next() {

@@ -138,7 +138,7 @@ func TestGrantDigestSpliceMatchesEncode(t *testing.T) {
 			gotPartition, bucket, ok := splitGrantHashIndexKey(idxKey)
 			require.True(t, ok, "splitGrantHashIndexKey")
 			require.Equal(t, partition, gotPartition)
-			require.Equal(t, binary.BigEndian.Uint16(full[:digestBucketHashLen]), bucket)
+			require.Equal(t, uint32(binary.BigEndian.Uint64(full[:])>>(64-digestMaxWidthBits)), uint32(bucket))
 		})
 	}
 }

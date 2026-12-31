@@ -110,14 +110,14 @@ func (e *Engine) Digests() *Digests { return &e.digests }
 // nodes than needed.
 //
 // Interior levels are deliberately absent: hierarchical pruning only
-// pays when the leaf level is too large to scan, and at <= 2^16 leaves
-// a contiguous range scan beats a level-by-level descent. Comparison is
-// a single merge scan of both sides' leaf levels (see
-// dirtyPartitionBuckets); cross-width comparison folds the finer side's
-// leaves down to the coarser width on the fly, which split-independence
-// makes exact. For the same reason digestTargetBucketSize is a soft
-// tuning knob, not an ABI constant: digests built with different
-// targets still compare correctly.
+// pays when the leaf level is too large to scan, and at <=
+// 2^digestMaxWidthBits leaves a contiguous range scan beats a
+// level-by-level descent. Comparison is a single merge scan of both
+// sides' leaf levels (see dirtyPartitionBuckets); cross-width
+// comparison folds the finer side's leaves down to the coarser width on
+// the fly, which split-independence makes exact. For the same reason
+// digestTargetBucketSize is a soft tuning knob, not an ABI constant:
+// digests built with different targets still compare correctly.
 //
 // Leaves are stored sparsely — a leaf is materialized iff its bucket
 // holds >=1 record. The root is always materialized (it is the "digest
@@ -128,16 +128,15 @@ func (e *Engine) Digests() *Digests { return &e.digests }
 // definition, the combiner, the leaf-prefix encoding, and the node
 // value framing are all part of the stored format: changing
 // digestBucketHashLen, an index's content-hash field set, the combiner,
-// or the framing requires an index-migration version bump (see
-// index_migrations.go). digestTargetBucketSize is NOT part of the ABI
-// (see above).
+// or the framing requires a GrantDigestABIVersion bump.
+// digestTargetBucketSize is NOT part of the ABI (see above).
 
 const (
 	// digestBucketHashLen is the width, in bytes, of the raw bucket
 	// hash embedded in a digested index's key. It is exactly the bytes
-	// digestMaxWidthBits can address (16 bits = 2 bytes); storing more
-	// would be dead weight on every index row, since only the top
-	// digestMaxWidthBits ever select a bucket. Collisions in the bucket
+	// digestMaxWidthBits can address; storing more would be dead weight
+	// on every index row, since only the top digestMaxWidthBits ever
+	// select a bucket. Collisions in the bucket
 	// address are harmless (they only co-locate records — the index
 	// key's tail still distinguishes rows). ABI.
 	digestBucketHashLen = 2
@@ -149,31 +148,78 @@ const (
 	// the coarser side.
 	digestTargetBucketSize = 512
 
-	// digestMaxWidthBits caps the leaf-level width. 2^16 buckets keeps
-	// the comparison's full leaf scan trivially cheap; past the cap
-	// (digestTargetBucketSize << 16 records) buckets simply grow beyond
-	// the target.
+	// digestMaxWidthBits caps the leaf-level width. 2^digestMaxWidthBits
+	// buckets keeps the comparison's full leaf scan cheap; past the cap
+	// (digestTargetBucketSize << digestMaxWidthBits records) buckets
+	// simply grow beyond the target.
 	digestMaxWidthBits = 16
 
 	// digestLeafPrefixLen is the stored byte width of a leaf key's
-	// bucket prefix: the bucket index LEFT-ALIGNED in 16 bits, so leaf
-	// keys sort in bucket-hash order at every width and folding to a
-	// coarser width is "take the top bits". ABI.
+	// bucket prefix: the bucket index LEFT-ALIGNED in digestMaxWidthBits
+	// bits (digestHashPrefix), so leaf keys sort in bucket-hash order at
+	// every width and folding to a coarser width is "take the top bits".
+	// ABI.
 	digestLeafPrefixLen = 2
 )
 
 // The stored bucket-hash width (digestBucketHashLen), the leaf-key
 // prefix width (digestLeafPrefixLen), and the read-side resolution
-// bound (digestMaxWidthBits) are independent constants that must
-// agree — these fail the build the moment any pair diverges. The
-// leaf-prefix coupling is what makes the ">> (16 - bits)" shifts in
-// bucketOfHash / foldedLeafBuckets / computeBucketsAtWidth safe:
-// growing digestMaxWidthBits without digestLeafPrefixLen would leave
-// bits able to exceed 16 and panic on a negative shift at read time.
+// bound (digestMaxWidthBits) are separate constants that must agree;
+// these asserts fail the build when any pair diverges, or when
+// digestBucketHashLen leaves [1, 4] bytes and digestHashPrefix (uint32)
+// cannot hold it. A width change therefore moves all three together,
+// and DigestBucketHashBits follows digestBucketHashLen. It changes
+// hash-index keys and leaf node keys, so it requires a
+// GrantDigestABIVersion bump: verifyGrantDigestABI then drops (writable
+// open) or distrusts (read-only open) digest nodes and hash index rows
+// stored at the previous width.
 const _ uint = digestMaxWidthBits - digestBucketHashLen*8
 const _ uint = digestBucketHashLen*8 - digestMaxWidthBits
 const _ uint = digestMaxWidthBits - digestLeafPrefixLen*8
 const _ uint = digestLeafPrefixLen*8 - digestMaxWidthBits
+const _ uint = 4 - digestBucketHashLen
+const _ uint = digestBucketHashLen - 1
+
+// digestHashPrefix is the leading digestMaxWidthBits bits of a bucket
+// hash as an integer: the bucket index at digestMaxWidthBits, and
+// equally a leaf's stored key prefix (a width-w bucket index
+// left-aligned in digestMaxWidthBits bits). Methods taking bits require
+// 0 <= bits <= digestMaxWidthBits.
+type digestHashPrefix uint32
+
+// readDigestHashPrefix decodes the big-endian digestBucketHashLen bytes
+// at the start of b.
+func readDigestHashPrefix(b []byte) digestHashPrefix {
+	var p digestHashPrefix
+	for _, c := range b[:digestBucketHashLen] {
+		p = p<<8 | digestHashPrefix(c)
+	}
+	return p
+}
+
+// leafPrefixOfBucket left-aligns a width-bits bucket index.
+func leafPrefixOfBucket(index uint32, bits int) digestHashPrefix {
+	return digestHashPrefix(index) << (digestMaxWidthBits - bits)
+}
+
+// bucket returns the width-bits bucket index holding p.
+func (p digestHashPrefix) bucket(bits int) uint32 {
+	return uint32(p >> (digestMaxWidthBits - bits))
+}
+
+// leafPrefix returns the stored key prefix of the width-bits leaf
+// holding p.
+func (p digestHashPrefix) leafPrefix(bits int) digestHashPrefix {
+	return leafPrefixOfBucket(p.bucket(bits), bits)
+}
+
+// put writes p big-endian into dst.
+func (p digestHashPrefix) put(dst *[digestLeafPrefixLen]byte) {
+	for i := digestLeafPrefixLen - 1; i >= 0; i-- {
+		dst[i] = byte(p & 0xFF)
+		p >>= 8
+	}
+}
 
 // Node-key levels: the root is level 0 (empty prefix); the single leaf
 // level is 1 (digestLeafPrefixLen-byte prefix). See encodeDigestNodeKey.
@@ -225,19 +271,17 @@ type DigestBucket struct {
 }
 
 // leafKeyPrefix returns the stored digestLeafPrefixLen-byte node-key
-// prefix for a leaf bucket: the index left-aligned in 16 bits.
-// Requires 1 <= Bits <= digestMaxWidthBits.
+// prefix for a leaf bucket. Requires 1 <= Bits <= digestMaxWidthBits.
 func (b DigestBucket) leafKeyPrefix() []byte {
-	out := make([]byte, digestLeafPrefixLen)
-	binary.BigEndian.PutUint16(out, uint16(b.Index)<<(16-b.Bits)) //nolint:gosec // Index < 2^Bits <= 2^16 by construction
-	return out
+	var out [digestLeafPrefixLen]byte
+	leafPrefixOfBucket(b.Index, b.Bits).put(&out)
+	return out[:]
 }
 
 // bucketOfHash returns the width-`bits` bucket holding bucket hash bh.
 // Requires 1 <= bits <= digestMaxWidthBits.
 func bucketOfHash(bh []byte, bits int) DigestBucket {
-	u := binary.BigEndian.Uint16(bh[:digestLeafPrefixLen])
-	return DigestBucket{Index: uint32(u >> (16 - bits)), Bits: bits}
+	return DigestBucket{Index: readDigestHashPrefix(bh).bucket(bits), Bits: bits}
 }
 
 // bucketBounds returns the index key range [lower, upper) covering a
@@ -260,8 +304,9 @@ func (s digestIndexSpec) bucketBounds(partition string, b DigestBucket) ([]byte,
 		return append(out, full[:digestBucketHashLen]...)
 	}
 	// Signed shift count (Go >= 1.13): b.Bits is in [1, digestMaxWidthBits]
-	// here (the Bits==0 case returned above), so shift is in [48, 63] —
-	// no uint conversion, so no overflow-checker warning to suppress.
+	// here (the Bits==0 case returned above), so shift is in
+	// [64-digestMaxWidthBits, 63] — no uint conversion, so no
+	// overflow-checker warning to suppress.
 	shift := 64 - b.Bits
 	lower := boundAt(uint64(b.Index) << shift)
 	if uint64(b.Index)+1 == uint64(1)<<b.Bits {
@@ -369,17 +414,10 @@ func (d *Digests) foldPartitionNodes(ctx context.Context, spec digestIndexSpec, 
 	}
 	defer iter.Close()
 
-	// lowMask clears the sub-bucket bits of a left-aligned 16-bit
-	// prefix, leaving the leaf's stored key prefix value.
-	var lowMask uint16
-	if widthBits > 0 {
-		lowMask = ^uint16(0) >> widthBits
-	}
-
 	var (
 		leaves     []digestLeafNode
 		leafOpen   bool
-		leafLV     uint16 // left-aligned stored prefix of the open leaf
+		leafLV     digestHashPrefix // stored prefix of the open leaf
 		leafDigest [hashLen]byte
 		leafCount  int64
 		rootDigest [hashLen]byte
@@ -390,7 +428,7 @@ func (d *Digests) foldPartitionNodes(ctx context.Context, spec digestIndexSpec, 
 			return
 		}
 		var n digestLeafNode
-		binary.BigEndian.PutUint16(n.prefix[:], leafLV)
+		leafLV.put(&n.prefix)
 		n.val = packDigestLeaf(leafCount, leafDigest[:])
 		leaves = append(leaves, n)
 	}
@@ -413,7 +451,7 @@ func (d *Digests) foldPartitionNodes(ctx context.Context, spec digestIndexSpec, 
 			return nil, nil, fmt.Errorf("foldPartitionNodes: content hash for %q is %d bytes, want %d", partition, len(val), hashLen)
 		}
 		if widthBits > 0 {
-			lv := binary.BigEndian.Uint16(key[len(prefix):]) &^ lowMask
+			lv := readDigestHashPrefix(key[len(prefix):]).leafPrefix(widthBits)
 			if !leafOpen || lv != leafLV {
 				flushLeaf()
 				leafLV = lv
@@ -595,8 +633,7 @@ func (d *Digests) foldedLeafBuckets(ctx context.Context, spec digestIndexSpec, p
 		if len(key) != len(stem)+digestLeafPrefixLen {
 			continue // malformed; skip defensively
 		}
-		lv := binary.BigEndian.Uint16(key[len(stem):])
-		idx := uint32(lv >> (16 - foldBits))
+		idx := readDigestHashPrefix(key[len(stem):]).bucket(foldBits)
 		count, digest, ok := unpackDigestLeaf(iter.Value())
 		if !ok {
 			return nil, fmt.Errorf("foldedLeafBuckets: malformed leaf for %q", partition)
@@ -681,7 +718,7 @@ func (d *Digests) computeBucketsAtWidth(ctx context.Context, spec digestIndexSpe
 		}
 		// The bucket hash is the digestBucketHashLen raw bytes right after
 		// the partition prefix; its top `bits` bits select the bucket.
-		idx := uint32(binary.BigEndian.Uint16(key[len(prefix):]) >> (16 - bits))
+		idx := readDigestHashPrefix(key[len(prefix):]).bucket(bits)
 		val := iter.Value()
 		if len(val) != hashLen {
 			// See buildPartitionDigestAtWidth: a mis-length index value is
