@@ -12,7 +12,7 @@
     "pluralize": "^8.0.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router": "^8.3.0",
+    "react-router": "^8.5.1",
     "react-window": "^2.3.0",
     "react-window-infinite-loader": "^2.0.1",
     "reactflow": "^11.8.3",
